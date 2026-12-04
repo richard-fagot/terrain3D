@@ -105,7 +105,7 @@ def setup_world() -> None:
 
 def terrain_bounds() -> tuple[Vector, Vector, float]:
     """(min, max) en coordonnées monde Blender des maillages importés + altitude min du bord."""
-    pts = []
+    pts: list[Vector] = []
     for o in bpy.context.scene.objects:
         if o.type == "MESH":
             pts.extend(o.matrix_world @ v.co for v in o.data.vertices)
