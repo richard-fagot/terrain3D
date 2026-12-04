@@ -5,9 +5,9 @@ Légende statut : ⬜ à faire · 🟡 en cours · ✅ terminé (gate passé) ·
 | Phase | Objectif | Agent(s) | Livrables | Critère de sortie (gate) | Statut |
 |---|---|---|---|---|---|
 | 0 | Squelette uv, conventions, `domain/`, CI locale | orchestrateur | `pyproject.toml`, `CLAUDE.md`, `domain/*`, ADR 0001, agents | pytest/ruff/mypy verts, interfaces relues | ✅ |
-| 1 | Reconnaissance des sources réelles | geodata-scout | `data/sources.json`, ADR 0002, 1 tuile/couche | sources.json + ADR + tuiles téléchargées | 🟡 (gate 1 refusé, corrections en cours) |
+| 1 | Reconnaissance des sources réelles | geodata-scout | `data/sources.json`, ADR 0002, 1 tuile/couche | sources.json + ADR + tuiles téléchargées | ✅ |
 | 2a | Moteur panorama + tests analytiques (synthétique) | viewshed-architect | `horizon/`, `viewshed/` (rendu, métriques), ADR moteur + score | 4 tests de référence §4 verts | ✅ |
-| 2b | Acquisition complète (cache, replis, trous) | acquisition-dev | `acquisition/` + tests | zone test téléchargée, trous détectés, cache efficace | ⬜ |
+| 2b | Acquisition complète (cache, replis, trous) | acquisition-dev | `acquisition/` + tests | zone test téléchargée, trous détectés, cache efficace | 🟡 |
 | 3 | Terrain 3D texturé + exports | terrain-dev | `terrain/`, `export/`, script Blender | GLB ouvert par Blender ET F3D (capture CLI) | ⬜ |
 | 4 | Horizon lointain + rendu réel + métriques + heatmap | viewshed-architect | panorama réel, CSV horizon, heatmap | panorama réel produit, horizon cohérent (Panoramax si dispo) | ⬜ |
 | 5 | UI Streamlit + CLI | ui-dev | `app/`, `cli.py` | parcours complet sans code | ⬜ |
@@ -27,7 +27,14 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
   Domaine : `ImpactParams.horizon_saturation_deg` + validation, `min_distance_m: ArrayLike`,
   `PanoramaRenderer.composite_objects`.
 
+- Phase 1 : gate validé à la 2e revue. Corrigé par l'orchestrateur : inversion row/col de
+  l'échantillon Copernicus, `.gitattributes`. Réserves reportées en 2b (voir ci-dessous).
+
 ## Dette reportée (mineurs de revue)
+- Phase 2b (acquisition-dev) : règle nodata différenciée (LiDAR natif : égalité exacte -9999, pas de
+  seuil -10 m ; RGE ALTI : seuil + dilatation ceil(rés. source / rés. demandée), rés. source via le
+  WFS qualité) et ADR 0002 corrigée en conséquence ; TileMatrixSet `PM_0_19` lu des capacités ;
+  marge res/2 autour de la grille alignée ; résolution far_dem 1/5/25 m.
 - Phase 4 (viewshed-architect) : resserrer la tolérance du test cône (0,025°) et ajouter une
   assertion ±0,15° sur l'emprise ; départager les ex æquo du top 5 de la heatmap ; exclusion
   sursol sur toute l'emprise (pas 9 points) ; garde-fou de benchmark plus serré + terrain précisé
