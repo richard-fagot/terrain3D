@@ -8,8 +8,8 @@ Légende statut : ⬜ à faire · 🟡 en cours · ✅ terminé (gate passé) ·
 | 1 | Reconnaissance des sources réelles | geodata-scout | `data/sources.json`, ADR 0002, 1 tuile/couche | sources.json + ADR + tuiles téléchargées | ✅ |
 | 2a | Moteur panorama + tests analytiques (synthétique) | viewshed-architect | `horizon/`, `viewshed/` (rendu, métriques), ADR moteur + score | 4 tests de référence §4 verts | ✅ |
 | 2b | Acquisition complète (cache, replis, trous) | acquisition-dev | `acquisition/` + tests | zone test téléchargée, trous détectés, cache efficace | 🟡 |
-| 3 | Terrain 3D texturé + exports | terrain-dev | `terrain/`, `export/`, script Blender | GLB ouvert par Blender ET F3D (capture CLI) | ⬜ |
-| 4 | Horizon lointain + rendu réel + métriques + heatmap | viewshed-architect | panorama réel, CSV horizon, heatmap | panorama réel produit, horizon cohérent (Panoramax si dispo) | ⬜ |
+| 3 | Terrain 3D texturé + exports | terrain-dev | `terrain/`, `export/`, script Blender | GLB ouvert par Blender ET F3D (capture CLI) | 🟡 |
+| 4 | Horizon lointain + rendu réel + métriques + heatmap | viewshed-architect | panorama réel, CSV horizon, heatmap | panorama réel produit, horizon cohérent (Panoramax si dispo) | 🟡 |
 | 5 | UI Streamlit + CLI | ui-dev | `app/`, `cli.py` | parcours complet sans code | ⬜ |
 | 6 | Documentation et attributions | docs-writer | README, guide, attributions | README installation en 3 commandes | ⬜ |
 | 7 | Revue finale | reviewer | rapport de revue | aucun point bloquant | ⬜ |
@@ -29,6 +29,12 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
 
 - Phase 1 : gate validé à la 2e revue. Corrigé par l'orchestrateur : inversion row/col de
   l'échantillon Copernicus, `.gitattributes`. Réserves reportées en 2b (voir ci-dessous).
+
+- Phase 2b : gate refusé (cache Copernicus absent → 2e lancement non hors ligne sur zones
+  littorales/frontalières ; erreur GDAL fatale ; marche LiDAR/RGE ALTI de ~1,4 m). Zone test validée
+  par mesures indépendantes (écart 0,0 m aux dalles officielles). **Arbitrage orchestrateur** : les
+  corrections sont internes à `acquisition/` sans changement d'API ; les phases 3 et 4 démarrent en
+  parallèle sur l'API `acquire()` pendant la correction. Le gate 2b reste à valider avant le gate 3/4.
 
 ## Dette reportée (mineurs de revue)
 - Phase 2b (acquisition-dev) : règle nodata différenciée (LiDAR natif : égalité exacte -9999, pas de
