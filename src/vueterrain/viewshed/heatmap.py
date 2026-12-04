@@ -274,9 +274,7 @@ class ProjectionHeatmapComputer:
                 solid_w += np.bincount(pc, weights=wgt, minlength=n)
                 land_w += np.bincount(pc, weights=wgt * stats.landscape[prow, pcol], minlength=n)
             e0 = e1
-        return impact_score_array(
-            solid_w, land_w, hor_deg, params
-        )
+        return impact_score_array(solid_w, land_w, hor_deg, params)
 
     # ------------------------------------------------------------------ validation
     def _validate(
