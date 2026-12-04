@@ -603,8 +603,8 @@
           "http_status": 200
         },
         "min_max_200px": [
-          95.5,
-          218.2
+          206.5,
+          384.7
         ]
       },
       "notes": "DSM (surface) en altitude EGM2008 (écart à NGF-IGN69 ≲ 1 m) ; pas de dalle en mer (404) ; lecture partielle sans compte OK."

@@ -825,7 +825,7 @@ def main() -> int:
         GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif"
     )
     with env, rasterio.open("/vsicurl/" + url) as s:
-        c, rr = s.index(lon, lat)
+        rr, c = s.index(lon, lat)  # index() renvoie (row, col)
         win = rasterio.windows.Window(c - 100, rr - 100, 200, 200)
         a = s.read(1, window=win)
         wt = s.window_transform(win)

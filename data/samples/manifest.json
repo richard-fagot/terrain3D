@@ -157,19 +157,6 @@
     "x": 65956,
     "y": 48050
   },
-  "far_rgealti_50km_2000px.tif": {
-    "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
-    "bbox_l93": [
-      525114.3,
-      6212783.3,
-      575114.3,
-      6262783.3
-    ],
-    "size_px": [
-      2000,
-      2000
-    ]
-  },
   "copernicus_glo30_200px.tif": {
     "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N43_00_E001_00_DEM/Copernicus_DSM_COG_10_N43_00_E001_00_DEM.tif",
     "size_px": [
