@@ -2,10 +2,9 @@
 
 Ce guide suit le parcours complet : délimiter une zone, générer le terrain, poser un point de vue
 et un secteur, poser un objet, analyser, puis lire le rapport et ouvrir le terrain dans un
-logiciel 3D. L'installation est décrite dans le [README](../README.md).
-
-Les étapes d'interface et de ligne de commande seront détaillées en phase 5. Les sections
-correspondantes sont marquées `TODO`.
+logiciel 3D. L'installation est décrite dans le [README](../README.md) ; la référence complète des options de
+l'interface et de la ligne de commande est dans le README (« Interface web », « Ligne de
+commande »).
 
 ## 1. Démarrer
 
@@ -20,15 +19,66 @@ orthophoto, relief lointain) et les met en cache.
 
 ## 2. Interface web
 
-<!-- TODO phase 5 -->
-Parcours prévu : tracer le rectangle de la zone sur la carte (côté maximal réglable, 500 m par
-défaut), lancer « Générer le terrain », poser le point de vue (hauteur d'œil et secteur
-d'intérêt), poser l'objet (type, dimensions, rotation, couleur), puis lancer l'analyse.
+Le parcours complet, dans l'ordre :
+
+1. **Tracer la zone.** Dans le mode « Dessiner la zone » (défaut), choisir l'outil rectangle de la
+   carte (icône carré) et tracer le rectangle. La surface s'affiche sous le panneau. Si le côté
+   dépasse la limite (500 m par défaut, « Côté max de la zone » dans les réglages), le bouton de
+   génération reste désactivé.
+2. **Générer le terrain.** Cliquer sur « Générer le terrain » et attendre les étapes (altimétrie,
+   ortho, relief intermédiaire, relief lointain, maillage, exports). Le premier calcul télécharge
+   les données ; les suivants utilisent le cache. Cliquer sur « Télécharger GLB » pour obtenir le
+   terrain texturé.
+3. **Poser le point de vue.** Passer en mode « Point de vue » et cliquer sur la carte, dans la zone.
+   Régler avant le clic la hauteur d'œil (« Assis (1,10 m) » par défaut, « Debout (1,65 m) » ou
+   « Personnalisée ») et le secteur d'intérêt (curseur des azimuts, case « Secteur franchissant le
+   nord », case « Azimuts en nord vrai »).
+4. **Poser l'objet.** Passer en mode « Objet », choisir le type (catalogue ou import glTF/GLB/OBJ),
+   régler les dimensions, la rotation et la couleur, puis cliquer sur la carte. L'altitude est prise
+   sur le MNT.
+5. **Analyser.** Choisir éventuellement l'objet de la carte de chaleur, puis cliquer sur « Analyser
+   l'impact visuel ». Les résultats (panoramas, métriques, carte de chaleur, avertissements)
+   apparaissent sous « Résultats », avec les téléchargements (GLB, OBJ, GeoTIFF, script Blender,
+   `rapport.html`, `session.json`).
+6. **Sauvegarder la session.** « Enregistrer la session (JSON) » télécharge le fichier, qui peut
+   ensuite être rechargé ou donné à la ligne de commande (`--session`).
+
+Points de vigilance :
+
+- Un point de vue hors de la zone n'est pas accepté (avertissement affiché).
+- Si la différence MNS − MNT au point de vue dépasse la hauteur d'œil (arbre, bâti), un
+  avertissement « sous la canopée » apparaît : la caméra est alors dans la surface affichée.
+  Déplacer le point de vue ou relever la hauteur d'œil.
+- Le contrôle Panoramax est désactivé par défaut (panneau « Avancé ») ; il utilise le réseau.
 
 ## 3. Ligne de commande
 
-<!-- TODO phase 5 -->
-Sous-commandes et options à décrire après revue de `uv run vueterrain --help`.
+Les quatre sous-commandes, avec leur aide complète (`uv run vueterrain <commande> --help`) :
+
+| Commande | Usage |
+|---|---|
+| `generate` | `uv run vueterrain generate --bbox xmin,ymin,xmax,ymax --out DIR` : génère le terrain dans DIR. |
+| `analyze` | `uv run vueterrain analyze --session FICHIER [--heatmap OBJ_ID] [--out DIR]` : analyse une session. |
+| `run` | `uv run vueterrain run --session FICHIER [--heatmap OBJ_ID] [--out DIR]` : génération puis analyse. |
+| `session new` | `uv run vueterrain session new --bbox … --out FICHIER` : crée une session (points de vue `--viewpoint`, objets `--object`). |
+| `session show` | `uv run vueterrain session show FICHIER` : résume une session (`--json` pour le JSON brut). |
+
+Les codes de retour sont 0 (succès), 1 (erreur inattendue), 2 (arguments ou session invalides),
+3 (zone au-delà de la limite de surface), 4 (échec d'acquisition, réseau ou données) et 130
+(interruption). La progression va sur stderr, les chemins produits sur stdout.
+
+Exemple complet avec la session fournie dans le dépôt, `examples/session_zone_test.json` (zone de
+200 m × 200 m, un point de vue « terrasse », un abri de jardin) :
+
+```bash
+uv run vueterrain session show examples/session_zone_test.json
+uv run vueterrain run --session examples/session_zone_test.json --heatmap abri
+```
+
+La première commande ne touche pas au réseau. La seconde télécharge les données au premier
+lancement, puis écrit les sorties dans `out/zone_test_run/` (indiqué par la session). Options
+détaillées, `--true-north` et exemples de création de session : voir le README, section « Ligne
+de commande ».
 
 ## 4. Lire le rapport
 

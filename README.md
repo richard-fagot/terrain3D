@@ -6,10 +6,10 @@ portique…) depuis un ou plusieurs points de vue. Il calcule un panorama à 360
 l'objet, les métriques d'emprise et de masquage, une carte de chaleur des emplacements les moins
 gênants, et un rapport HTML.
 
-Le projet est 100 % gratuit : aucune clé d'API, aucun compte, aucun service payant. Les seuls
-hôtes contactés sont `data.geopf.fr` (Géoplateforme IGN), le bucket Copernicus DEM sur AWS,
-l'API et les assets Panoramax, et les tuiles OpenStreetMap (liste blanche dans
-`vueterrain.acquisition.http`).
+Le projet est 100 % gratuit : aucune clé d'API, aucun compte, aucun service payant. Le code Python
+ne contacte que quatre services (IGN, Copernicus, Panoramax, OpenStreetMap), déclarés dans une liste blanche unique
+(`vueterrain.acquisition.http`) ; le navigateur, pour l'interface, charge en plus les fonds de carte
+et des bibliothèques JavaScript depuis des CDN. Voir la section « Hôtes réseau ».
 
 <p align="center">
   <img src="docs/captures/blender_overview.png" alt="Vue d'ensemble du terrain texturé dans Blender" width="60%">
@@ -62,6 +62,10 @@ uv run streamlit run src/vueterrain/app/main.py
 `uv sync` installe les dépendances dans `.venv/`. Pour accélérer les calculs avec numba
 (extra optionnel) : `uv sync --extra fast`.
 
+L'application doit être lancée **depuis la racine du dépôt** : Streamlit lit alors
+`.streamlit/config.toml`, qui désactive l'envoi de statistiques d'usage (ADR 0009). Si `uv`
+affiche un avertissement sur `UV_NATIVE_TLS`, faire `unset UV_NATIVE_TLS` (sans conséquence).
+
 ## Prérequis
 
 - **Python ≥ 3.11** (géré par `uv`, qui peut installer la version nécessaire).
@@ -74,14 +78,258 @@ uv run streamlit run src/vueterrain/app/main.py
 
 ## Interface web
 
-<!-- TODO phase 5 -->
-La section sera complétée en phase 5 : tracé de la zone sur la carte, génération du terrain,
-points de vue, secteurs, objets et résultats. Voir `docs/GUIDE.md`.
+```bash
+uv run streamlit run src/vueterrain/app/main.py
+```
+
+Streamlit affiche l'adresse d'accès (en général `http://localhost:8501`). La page comporte une
+carte à gauche, des panneaux à droite et des réglages dans la barre latérale.
+
+![Carte et panneaux de l'interface, avant le tracé de la zone](docs/captures/ui_carte.png)
+
+![Résultats d'une analyse : panoramas, métriques et téléchargements](docs/captures/ui_resultats.png)
+
+### Obtenir le GLB en 4 clics
+
+1. Choisir l'outil rectangle de la carte (icône carré).
+2. Tracer le rectangle de la zone en glissant (la légende indique « 2 clics pour dessiner la
+   zone »). La surface et une durée estimée s'affichent sous le panneau.
+3. Cliquer sur **Générer le terrain**. Une barre de progression par étape s'affiche : altimétrie,
+   ortho, relief intermédiaire, relief lointain, maillage, exports.
+4. Cliquer sur **Télécharger GLB**.
+
+Si le rectangle dépasse le **côté max** (500 m par défaut, réglage « Côté max de la zone »), un
+message l'indique et le bouton « Générer le terrain » reste désactivé. La zone peut aussi être saisie dans « Saisie
+manuelle de la zone » (`xmin,ymin,xmax,ymax`, en EPSG:2154 ou EPSG:4326 longitude, latitude), ou
+prendre la zone test (Haute-Garonne) avec le bouton prévu. Le fond de carte se choisit dans la
+barre latérale (Plan IGN, Orthophoto IGN ou OpenStreetMap) ; « Centrer la carte » accepte
+`latitude, longitude`.
+
+Une génération déjà faite n'est pas recalculée tant que la session n'a pas changé. Si elle a
+changé, l'interface le signale : cliquer à nouveau sur « Générer le terrain ».
+
+### Modes de clic
+
+Le réglage « Action au clic sur la carte » détermine ce que fait un clic :
+
+- **Dessiner la zone** (défaut) : tracé du rectangle.
+- **Point de vue** : chaque clic dans la zone ajoute un point de vue (`pv1`, `pv2`…) avec la
+  hauteur d'œil et le secteur courants. Un clic hors de la zone affiche un avertissement.
+- **Objet** : chaque clic pose l'objet choisi, à l'altitude du MNT.
+
+Les panneaux « Saisie par coordonnées Lambert-93 » (point de vue et objet) permettent de placer
+un élément par ses coordonnées x, y en mètres.
+
+### Point de vue : hauteur d'œil et secteur
+
+- **Hauteur d'œil** : « Assis (1,10 m) » (défaut), « Debout (1,65 m) » ou « Personnalisée » (0,3 à
+  50 m, 1,40 m par défaut).
+- **Secteur d'intérêt** (coché par défaut) : curseur des azimuts de 0° à 360°, sens horaire
+  (150° à 240° par défaut). Le secteur courant est copié dans chaque point de vue posé.
+- **Secteur franchissant le nord** : sans la case, le secteur va de l'azimut min à l'azimut max en
+  passant par l'est. Avec la case, il va de l'azimut max à l'azimut min en passant par le nord.
+  Pour un secteur de 300° à 60° en passant par le nord, régler le curseur entre 60 et 300 et
+  cocher la case.
+- **Azimuts en nord vrai** : les azimuts saisis sont convertis du nord géographique vers le nord
+  Lambert-93 (convergence γ, indiquée sous le panneau). Sans cette case, les azimuts sont ceux du
+  quadrillage Lambert-93 (ADR 0001).
+
+### Objet
+
+Le menu « Type d'objet » propose le catalogue (abri de jardin, cabane, poteau, portique de jeux,
+garage, pergola) ou « Import glTF/GLB/OBJ ». Pour un objet du catalogue, les dimensions sont
+modifiables (rayon pour un poteau ; largeur et profondeur pour les autres ; hauteur), ainsi que
+la couleur et la rotation (curseur de 0° à 359°, sens horaire, nord Lambert-93).
+
+Pour un import, téléverser un fichier `.glb`, `.gltf` ou `.obj` ; « Hauteur cible » le redimensionne
+(0 = taille d'origine du fichier).
+
+Le panneau « Éléments posés » liste les points de vue et objets ; chacun se supprime avec ✕, et
+« Tout effacer » vide la liste.
+
+### Avancé
+
+Le panneau « Avancé » de la barre latérale règle le maillage et les données :
+
+- **Maillage automatique** (coché) : erreur verticale maximale de 1,0 m au-delà de 400 m de côté,
+  0,5 m sinon. Décoché, il faut régler « Erreur verticale max (m) » (0,1 à 5 m, 0,5 m par défaut)
+  et « Rayon de détail (m) » (10 à 200 m, 60 m par défaut).
+- **Anneau intermédiaire de 2 km** (coché) : relief intermédiaire MNS LiDAR HD, plus lent au
+  premier calcul.
+- **Contrôle Panoramax** (décoché) : recherche la photo 360° la plus proche (rayon de 10 km) et
+  produit le contrôle d'horizon. Cette option utilise le réseau et ne sert qu'à vérifier
+  l'horizon calculé (voir le guide, section 4.7).
+
+La limite de surface (« Côté max de la zone », de 50 à 5 000 m, 500 m par défaut) est dans
+« Réglages ». Au-delà de 500 m, le temps de calcul et la mémoire augmentent fortement.
+
+### Analyse et résultats
+
+Sous « Impact visuel », choisir éventuellement l'objet de la carte de chaleur puis cliquer sur
+**Analyser l'impact visuel** (au moins un point de vue et une zone valide sont nécessaires). Le
+terrain déjà généré est réutilisé.
+
+Les résultats s'affichent sous « Résultats » :
+
+- **Avertissements** (dépliés) : replis, trous comblés, points de vue hors grille, et
+  l'avertissement « sous la canopée » décrit ci-dessous ;
+- **panoramas** : « Avant (référence) », « Après (avec objets) », « Zoom sur le secteur d'intérêt »
+  et, repliée, « Différence surlignée » (un menu « Point de vue » apparaît s'il y en a plusieurs) ;
+- **Métriques** : une ligne par objet et point de vue, et le score moyen pondéré ;
+- **Carte de chaleur** : meilleure position trouvée, et image dans un panneau repliable ;
+- **Téléchargements** : GLB, OBJ (zip), GeoTIFF (zip), `import_blender.py`, `rapport.html` et
+  `session.json`.
+
+La carte affiche les résultats : heatmap optionnelle (case « Afficher la heatmap sur la carte »,
+réglage d'opacité) et marqueurs 1 à 5 pour les meilleures positions.
+
+### Avertissement « sous la canopée »
+
+Si la différence MNS − MNT au point de vue dépasse la hauteur d'œil (arbre, haie ou bâti sous le
+point de vue), un avertissement le signale : dans la section « Résultats » de l'interface, et sur
+stderr avec la CLI. Le panorama est alors partiellement masqué : déplacer le point de vue ou
+relever la hauteur d'œil. Le même chiffre est écrit dans `metadata.json` (`dsm_minus_dtm_m`).
+
+### Sessions
+
+Une session (`session.json`) contient la zone, les points de vue, les objets et le dossier de
+sortie. Elle se gère dans la barre latérale :
+
+- **Enregistrer la session (JSON)** : téléchargement du fichier ;
+- **Enregistrer dans le dossier de sortie** : écrit `session.json` dans le dossier de sortie ;
+- **Charger une session (chemin)** : chemin d'un fichier lisible par la machine qui exécute
+  Streamlit ; ou **téléverser un JSON**.
+
+Le fichier est le même que celui de la ligne de commande (`--session`). Exemple : `examples/session_zone_test.json`.
 
 ## Ligne de commande
 
-<!-- TODO phase 5 -->
-La section sera complétée en phase 5 avec les sous-commandes de `uv run vueterrain --help`.
+```bash
+uv run vueterrain --help
+uv run vueterrain <commande> --help
+```
+
+| Commande | Rôle |
+|---|---|
+| `generate --out DIR` | Télécharge et génère le terrain (GLB, OBJ, GeoTIFF, `metadata.json`, script Blender) et écrit `session.json` dans DIR. Zone via `--bbox` ou `--session`. |
+| `analyze --session FICHIER` | Analyse l'impact visuel des objets d'une session (horizon, panoramas, métriques, heatmap, rapport). |
+| `run --session FICHIER` | Enchaîne `generate` et `analyze` (la scène reste en mémoire entre les deux). |
+| `session new --out FICHIER` | Crée un fichier de session à partir des options de zone, de points de vue et d'objets. |
+| `session show FICHIER` | Résume une session (`--json` pour le JSON brut). |
+
+Options d'acquisition (`generate`, `analyze`, `run`) :
+
+- `--max-side-m M` : côté maximal de la zone (défaut 500 m). Au-delà, la commande s'arrête avec le
+  code 3. `session new` (aussi `--max-side-m`) refuse une zone trop grande ; `session show` signale
+  le dépassement sans échouer.
+- `--far-radius-m M` (défaut 100 000 m) et `--far-resolution-m M` : portée et pas du relief lointain.
+- `--no-ortho` : ne pas télécharger l'orthophoto.
+
+Options de zone, de points de vue et d'objets (`generate`, `session new`) :
+
+- `--bbox xmin,ymin,xmax,ymax` : zone en Lambert-93 (EPSG:2154) par défaut.
+- `--crs {EPSG:2154,EPSG:4326}` : CRS de `--bbox`, `--viewpoint` et `--object`. Avec EPSG:4326,
+  écrire longitude, latitude. Le rectangle est alors l'enveloppe des quatre coins.
+- `--viewpoint x,y[,œil[,az0-az1]]` (répétable) : point de vue ; hauteur d'œil en mètres (défaut
+  1,10), ou `assis` (1,10) ou `debout` (1,65) ; secteur d'intérêt `az0-az1` en degrés, sens horaire.
+  Le secteur va de az0 à az1 (passe par le nord si az0 > az1, par exemple `300-60`).
+- `--true-north` : les azimuts des secteurs sont saisis en nord vrai et convertis en nord
+  Lambert-93 au point de vue (azimut vrai = azimut L93 + convergence, ≈ −1,3° dans le Sud-Ouest).
+  Cette option ne concerne ni `--bbox` ni la rotation `rot` de `--object`.
+- `--object type:x,y[,rot]` (répétable) : objet du catalogue, `type` parmi `abri_jardin`, `cabane`,
+  `poteau`, `portique_jeux`, `garage`, `pergola` ; `rot` = rotation horaire en degrés (défaut 0).
+
+Options propres à `analyze` et `run` :
+
+- `--session FICHIER` (obligatoire) : session JSON. Elle doit contenir une zone et au moins un point de vue.
+- `--out DIR` : dossier de sortie (défaut : `output_dir` de la session, `out` si absent).
+- `--heatmap OBJ_ID` : carte de chaleur pour cet objet (identifiant de la session, par exemple `abri`).
+- `--panoramax` : contrôle par photo 360° Panoramax (réseau).
+
+Options propres à `session new` : `--out FICHIER` (obligatoire), `--output-dir DIR` (dossier de
+sortie consigné dans la session). `session show` accepte `--json`.
+
+### Exemples
+
+Créer une session, sans réseau (un abri de jardin à 0,5 m près du point de vue) :
+
+```bash
+uv run vueterrain session new \
+  --bbox 550000,6237700,550200,6237900 \
+  --viewpoint 550100,6237800,1.1,150-240 \
+  --object abri_jardin:550092.2,6237771,195 \
+  --output-dir out/ma_zone \
+  --out out/ma_zone/session.json
+```
+
+Autre saisie, en coordonnées géographiques et en nord vrai (les points sont convertis en
+Lambert-93 ; le rectangle est l'enveloppe des quatre coins) :
+
+```bash
+uv run vueterrain session new --crs EPSG:4326 \
+  --bbox 1.154818,43.222731,1.157220,43.224572 \
+  --viewpoint 1.156019,43.223652,assis,150-240 --true-north \
+  --out out/ma_zone_wgs84/session.json
+```
+
+Résumer la session :
+
+```bash
+uv run vueterrain session show out/ma_zone/session.json
+```
+
+Générer le terrain directement, sans session (les données sont téléchargées au premier lancement) :
+
+```bash
+uv run vueterrain generate \
+  --bbox 550000,6237700,550200,6237900 \
+  --viewpoint 550100,6237800,1.1,150-240 \
+  --object abri_jardin:550092.2,6237771,195 \
+  --out out/ma_zone
+```
+
+Analyser une session déjà prête, avec une carte de chaleur pour l'objet `abri_jardin` :
+
+```bash
+uv run vueterrain analyze --session out/ma_zone/session.json --heatmap abri_jardin --out out/ma_zone
+```
+
+Exemple complet avec la session de la zone test, fournie dans le dépôt
+(`examples/session_zone_test.json` : zone 200 × 200 m, un point de vue « terrasse » à 1,10 m avec
+le secteur 150°–240°, un abri de jardin `abri`, dossier de sortie `out/zone_test_run`) :
+
+```bash
+uv run vueterrain session show examples/session_zone_test.json
+uv run vueterrain run --session examples/session_zone_test.json --heatmap abri
+```
+
+`session show` répond, hors réseau :
+
+```
+Session examples/session_zone_test.json : 200 × 200 m ; 1 point(s) de vue ; 1 objet(s)
+  zone : 550000.0,6237700.0,550200.0,6237900.0 (EPSG:2154)
+  point de vue terrasse : (550100.0, 6237800.0) œil 1.1 m ; 150–240° (L93)
+  objet abri : box 3×2×2.3 m en (550092.2, 6237771.0), rotation 195°
+  dossier de sortie : out/zone_test_run
+```
+
+`run` écrit ensuite dans `out/zone_test_run/` les fichiers listés dans « Sorties produites »,
+et affiche sur stdout les chemins produits et les métriques, avec la progression sur stderr. Le
+premier lancement télécharge les données (LiDAR HD, ortho, relief lointain) ; les suivants
+utilisent le cache.
+
+### Codes de retour
+
+| Code | Signification |
+|---|---|
+| 0 | Succès. |
+| 1 | Erreur d'exécution inattendue. |
+| 2 | Arguments invalides, fichier de session introuvable ou invalide, objet de carte de chaleur inconnu, analyse sans point de vue. |
+| 3 | Zone au-delà de la limite de surface (`--max-side-m`). |
+| 4 | Échec d'acquisition (réseau, données absentes). |
+| 130 | Interruption (Ctrl+C). |
+
+Les messages d'erreur sortent sur stderr, préfixés par `vueterrain:`.
 
 ## Sorties produites
 
@@ -235,6 +483,38 @@ test en 9 à 11 s hors téléchargements ; maillage d'une zone de 500 m × 500 m
   quelques mètres sous 0 peuvent apparaître dans le relief lointain (ADR 0002).
 - **Surface** : la limite de l'interface est de 500 m × 500 m par défaut (réglable). Au-delà de
   400 m de côté, `max_error = 1,0` est recommandé pour garder le temps de maillage raisonnable.
+
+## Hôtes réseau
+
+Liste complète, sources et licences : [`docs/ATTRIBUTIONS.md`](docs/ATTRIBUTIONS.md), section 5.
+
+**Code Python** (`vueterrain.acquisition.http`, `ALLOWED_HOSTS`, seul endroit où des hôtes sont
+déclarés) :
+
+| Hôte | Usage |
+|---|---|
+| `data.geopf.fr` | Géoplateforme IGN : WMS-R (LiDAR HD, RGE ALTI), WFS (index de couverture), WMTS (ortho), GetCapabilities |
+| `copernicus-dem-30m.s3.amazonaws.com`, `copernicus-dem-30m.s3.eu-central-1.amazonaws.com` | Copernicus DEM GLO-30 sur AWS (relief lointain hors France, repli) |
+| `api.panoramax.xyz`, `panoramax.ign.fr` | API Panoramax (recherche de la photo 360° la plus proche, optionnel) |
+| `panoramax.openstreetmap.fr` | Fichiers images des photos Panoramax (optionnel) |
+
+`tile.openstreetmap.org` figure dans la liste blanche, mais le code Python ne l'appelle pas : les
+tuiles OpenStreetMap ne sont chargées que par le navigateur (voir ci-dessous). Les URL des
+services sont lues dans `data/sources.json` ; `scripts/scout_sources.py` n'appelle que ces hôtes.
+
+**Navigateur** (interface Streamlit uniquement, ADR 0009) :
+
+- fonds de carte : `data.geopf.fr` (Plan IGN et Orthophoto IGN, tuiles WMTS) et
+  `tile.openstreetmap.org` (OpenStreetMap) ;
+- bibliothèques de la carte, chargées depuis des CDN publics : `cdn.jsdelivr.net` (Leaflet 1.9.4,
+  Bootstrap 5.2.2, Font Awesome 6.2.0, feuille de style folium), `cdnjs.cloudflare.com`
+  (Leaflet.awesome-markers 2.0.2, Leaflet.draw 1.0.2), `code.jquery.com` (jQuery 3.7.1).
+
+Hors ligne, la carte de l'interface ne s'affiche pas ; la CLI reste utilisable avec le cache.
+
+**Télémétrie Streamlit** : désactivée par `.streamlit/config.toml` (`browser.gatherUsageStats =
+false`), donc aucun envoi vers `data.streamlit.io`. Ce réglage n'est lu que si l'application est
+lancée depuis la racine du dépôt.
 
 ## Développement
 

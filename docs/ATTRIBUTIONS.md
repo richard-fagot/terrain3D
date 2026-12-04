@@ -74,3 +74,45 @@ Licences lues dans les métadonnées des paquets installés par `uv sync`.
 
 Le code est déclaré sous licence MIT dans `pyproject.toml`. Le dépôt ne contient pas encore de
 fichier `LICENSE` : à ajouter avant diffusion.
+
+## 5. Hôtes réseau
+
+Liste des hôtes auxquels le projet envoie des requêtes, établie à partir du code du dépôt
+(`src/vueterrain`, `scripts/`) et des bibliothèques d'interface installées (folium, streamlit-folium).
+
+### 5.1 Code Python
+
+Seuls ces hôtes sont déclarés, dans `ALLOWED_HOSTS` (`vueterrain.acquisition.http`), qui est le
+seul endroit où des hôtes sont déclarés. Toute autre requête est refusée. Les URL des services sont
+lues dans `data/sources.json`.
+
+| Hôte | Service | Licence ou conditions | Appelé par |
+|---|---|---|---|
+| `data.geopf.fr` | Géoplateforme IGN (WMS-R, WFS, WMTS, GetCapabilities) | Licence Ouverte Etalab 2.0, sans clé | `acquisition/geoplateforme.py`, `acquisition/` (replis, ortho), `scripts/scout_sources.py` |
+| `copernicus-dem-30m.s3.amazonaws.com`, `copernicus-dem-30m.s3.eu-central-1.amazonaws.com` | Copernicus DEM GLO-30 sur AWS open data | Copernicus DEM, gratuit, avec attribution (section 1) | `acquisition/copernicus.py` |
+| `api.panoramax.xyz`, `panoramax.ign.fr` | API Panoramax (recherche de photos 360°, optionnel) | CC-BY-SA 4.0 pour les photos | `acquisition/panoramax.py` |
+| `panoramax.openstreetmap.fr` | Fichiers images des photos Panoramax (optionnel) | CC-BY-SA 4.0 pour les photos | `acquisition/panoramax.py` (fichiers renvoyés par l'API) |
+| `tile.openstreetmap.org` | Tuiles OpenStreetMap | ODbL, politique d'usage des tuiles OSM | Dans la liste blanche, mais non appelé par le code Python : seulement par le navigateur (5.2) |
+
+### 5.2 Navigateur (interface Streamlit)
+
+Le navigateur de l'utilisateur charge les éléments suivants. Ces requêtes ne passent pas par le code
+Python et ne sont pas couvertes par `ALLOWED_HOSTS` ; le choix est documenté dans l'ADR 0009.
+
+| Hôte | Contenu | Licence |
+|---|---|---|
+| `data.geopf.fr` | Fonds de carte Plan IGN et Orthophoto IGN (tuiles WMTS) | Licence Ouverte Etalab 2.0 |
+| `tile.openstreetmap.org` | Fond de carte OpenStreetMap | ODbL, © contributeurs OpenStreetMap |
+| `cdn.jsdelivr.net` | Leaflet 1.9.4 (JS et CSS), Bootstrap 5.2.2, Font Awesome 6.2.0, feuille de style folium | MIT (bibliothèques open source) |
+| `cdnjs.cloudflare.com` | Leaflet.awesome-markers 2.0.2, Leaflet.draw 1.0.2 | MIT |
+| `code.jquery.com` | jQuery 3.7.1 | MIT |
+
+Les CDN ne servent que des bibliothèques libres, sans clé ni quota facturable. Hors ligne, la carte
+de l'interface ne s'affiche pas.
+
+### 5.3 Télémétrie Streamlit
+
+La télémétrie de Streamlit (`data.streamlit.io`) est **désactivée** : `.streamlit/config.toml`
+contient `browser.gatherUsageStats = false`. Ce réglage n'est pris en compte que si l'application
+est lancée depuis la racine du dépôt (`uv run streamlit run src/vueterrain/app/main.py`). Voir
+l'ADR 0009.
