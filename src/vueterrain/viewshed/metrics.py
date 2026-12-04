@@ -75,6 +75,7 @@ class ReferenceStats:
     def from_reference(
         reference: PanoramaBuffers, viewpoint: Viewpoint, params: ImpactParams
     ) -> ReferenceStats:
+        """Statistiques de référence (horizon, paysage pondéré) d'un panorama sans objet."""
         spec = reference.spec
         pixel_sr = spec.pixel_solid_angle()
         w = viewpoint.sector_weight(spec.azimuths())
@@ -134,6 +135,7 @@ class PanoramaImpactEvaluator:
         stats: ReferenceStats,
         params: ImpactParams,
     ) -> ObjectMetrics:
+        """Métriques d'un objet à partir de son masque de pixels dans le panorama."""
         spec = stats.spec
         if not mask.any():
             return ObjectMetrics(object_id, viewpoint_id, False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)

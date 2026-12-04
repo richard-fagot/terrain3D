@@ -1,4 +1,4 @@
-"""`vueterrain run` sur la zone test (réseau) : `uv run pytest -m network tests/test_cli_network.py`."""
+"""`vueterrain run` sur la zone test (réseau) : `pytest -m network tests/test_cli_network.py`."""
 
 from __future__ import annotations
 

@@ -47,6 +47,8 @@ class GeoTransform:
 
 
 class SurfaceKind(StrEnum):
+    """Nature d'une couche : MNT, MNS, ortho ou relief lointain."""
+
     DTM = "dtm"  # MNT : sol nu
     DSM = "dsm"  # MNS : sursol (végétation, bâti)
     ORTHO = "ortho"  # orthophoto RGB
@@ -70,6 +72,8 @@ class Provenance:
 
 @dataclass(slots=True)
 class Raster:
+    """Raster 2D nord en haut, avec géotransformation, CRS et provenance."""
+
     data: NDArray[np.generic]
     transform: GeoTransform
     crs: str = DEFAULT_CRS
@@ -77,19 +81,23 @@ class Raster:
 
     @property
     def shape(self) -> tuple[int, int]:
+        """Forme du raster (lignes, colonnes)."""
         return (int(self.data.shape[0]), int(self.data.shape[1]))
 
     @property
     def res(self) -> float:
+        """Résolution en mètres (pixels carrés)."""
         return self.transform.res
 
     @property
     def bbox(self) -> Bbox:
+        """Emprise du raster sous forme de `Bbox`."""
         rows, cols = self.shape
         t = self.transform
         return Bbox(t.x0, t.y0 - rows * t.res, t.x0 + cols * t.res, t.y0, self.crs)
 
     def nodata_fraction(self) -> float:
+        """Part des pixels NaN (0 pour un raster entier ou non flottant)."""
         if not np.issubdtype(self.data.dtype, np.floating):
             return 0.0
         return float(np.isnan(self.data).mean())

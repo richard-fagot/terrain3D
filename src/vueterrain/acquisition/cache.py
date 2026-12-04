@@ -21,19 +21,25 @@ CACHE_ENV = "VUETERRAIN_CACHE"
 
 
 def default_cache_root() -> Path:
+    """Racine du cache : `$VUETERRAIN_CACHE` si défini, sinon `data/cache/`."""
     env = os.environ.get(CACHE_ENV)
     return Path(env) if env else project_root() / "data" / "cache"
 
 
 @dataclass(slots=True)
 class CacheStats:
+    """Compteurs du cache disque : succès, échecs et écritures."""
+
     hits: int = 0
     misses: int = 0
     writes: int = 0
 
 
 class DiskCache:
+    """Cache disque indexé par hash ; `enabled=False` désactive lectures et écritures."""
+
     def __init__(self, root: str | Path | None = None, enabled: bool = True) -> None:
+        """Crée le cache sous `root` (défaut : `default_cache_root()`)."""
         self.root = Path(root) if root is not None else default_cache_root()
         self.enabled = enabled
         self.stats = CacheStats()
@@ -47,6 +53,7 @@ class DiskCache:
         fmt: str,
         extra: str = "",
     ) -> str:
+        """Clé sha256 stable de (service, couche, bbox arrondie, pas, format, extra)."""
         payload = json.dumps(
             [service, layer, [round(float(v), 6) for v in bbox], round(float(resolution), 6), fmt]
             + ([extra] if extra else []),
@@ -55,9 +62,11 @@ class DiskCache:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def path_for(self, key: str, suffix: str = ".bin") -> Path:
+        """Chemin du fichier de cache, rangé dans un sous-dossier à deux caractères."""
         return self.root / key[:2] / f"{key}{suffix}"
 
     def get(self, key: str, max_age_s: float | None = None, suffix: str = ".bin") -> bytes | None:
+        """Contenu en cache pour `key`, ou None (absent, trop ancien, cache désactivé)."""
         if not self.enabled:
             self.stats.misses += 1
             return None
@@ -74,6 +83,7 @@ class DiskCache:
         return data
 
     def put(self, key: str, data: bytes, suffix: str = ".bin") -> Path:
+        """Écrit `data` dans le cache et retourne le chemin (sans effet si désactivé)."""
         p = self.path_for(key, suffix)
         if not self.enabled:
             return p
@@ -114,6 +124,7 @@ class DiskCache:
         return data
 
     def size_bytes(self) -> int:
+        """Taille totale des fichiers du cache, en octets."""
         if not self.root.exists():
             return 0
         return sum(f.stat().st_size for f in self.root.rglob("*.*"))

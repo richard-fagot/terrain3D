@@ -16,6 +16,7 @@ VERTICAL_DATUM = "NGF-IGN69 (altitudes en m)"
 
 
 def provenance_tags(prov: tuple[Provenance, ...]) -> dict[str, str]:
+    """Balises GeoTIFF (SOURCE, LAYER, ATTRIBUTION, LICENSE…) dérivées de la provenance."""
     tags: dict[str, str] = {}
     if prov:
         tags["SOURCE"] = " | ".join(dict.fromkeys(p.source for p in prov))

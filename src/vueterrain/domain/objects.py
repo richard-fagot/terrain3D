@@ -11,6 +11,8 @@ from numpy.typing import NDArray
 
 
 class ObjectShape(StrEnum):
+    """Forme d'un objet : boîte, cylindre ou maillage importé (glTF/OBJ)."""
+
     BOX = "box"
     CYLINDER = "cylinder"
     MESH = "mesh"  # fichier glTF/OBJ importé ; dimensions = boîte englobante
@@ -41,6 +43,7 @@ class SceneObject:
     name: str = ""
 
     def __post_init__(self) -> None:
+        """Valide les dimensions selon la forme (hauteur, rayon, largeur, profondeur)."""
         if self.height <= 0:
             raise ValueError("height doit être > 0")
         if self.shape is ObjectShape.CYLINDER and self.radius <= 0:
@@ -51,6 +54,7 @@ class SceneObject:
             raise ValueError("width et depth doivent être > 0 pour une boîte / un mesh")
 
     def moved_to(self, x: float, y: float, base_z: float | None = None) -> SceneObject:
+        """Copie de l'objet déplacé en (x, y), avec `base_z` optionnel."""
         return replace(self, x=x, y=y, base_z=base_z)
 
     def footprint_xy(self, n_cyl: int = 16) -> NDArray[np.float64]:

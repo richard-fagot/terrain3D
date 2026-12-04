@@ -48,6 +48,8 @@ def _raw_jpeg(data: bytes) -> Image.Image:
 
 @dataclass(slots=True)
 class TerrainTexture:
+    """Texture JPEG de l'ortho sur l'emprise du maillage, avec UV planaires."""
+
     image: Image.Image  # RGB, format JPEG conservé
     extent: Bbox  # emprise monde couverte (UV = position relative dans cette emprise)
     jpeg: bytes  # image encodée
@@ -55,6 +57,7 @@ class TerrainTexture:
 
     @property
     def size(self) -> tuple[int, int]:
+        """Dimensions (largeur, hauteur) de la texture, en pixels."""
         return self.image.size
 
     def uv(self, xy: NDArray[np.float64]) -> NDArray[np.float32]:

@@ -56,6 +56,7 @@ class GridSampler:
     """
 
     def __init__(self, raster: Raster) -> None:
+        """Prépare le raster en float64 contigu ; ValueError si le raster n'est pas 2D."""
         if raster.data.ndim != 2:
             raise ValueError("GridSampler attend un raster 2D")
         self.transform: GeoTransform = raster.transform
@@ -65,15 +66,18 @@ class GridSampler:
     def rc(
         self, x: NDArray[np.float64], y: NDArray[np.float64]
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Coordonnées fractionnaires (ligne, colonne) des points (x, y)."""
         return self.transform.xy_to_rc(x, y)
 
     def inside(self, x: NDArray[np.float64], y: NDArray[np.float64]) -> NDArray[np.bool_]:
+        """Masque des points (x, y) situés dans l'emprise du raster."""
         r, c = self.rc(x, y)
         return np.asarray(
             (r >= -0.5) & (r <= self.rows - 0.5) & (c >= -0.5) & (c <= self.cols - 0.5)
         )
 
     def bilinear(self, x: NDArray[np.float64], y: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Interpolation bilinéaire aux points (x, y) ; NaN hors emprise ou nodata voisin."""
         r, c = self.rc(x, y)
         inside = (r >= -0.5) & (r <= self.rows - 0.5) & (c >= -0.5) & (c <= self.cols - 0.5)
         rc_ = np.clip(r, 0, self.rows - 1)
@@ -91,6 +95,7 @@ class GridSampler:
         return np.where(inside, v, np.nan)
 
     def nearest(self, x: NDArray[np.float64], y: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Valeur du pixel le plus proche des points (x, y) ; NaN hors emprise."""
         r, c = self.rc(x, y)
         inside = (r >= -0.5) & (r <= self.rows - 0.5) & (c >= -0.5) & (c <= self.cols - 0.5)
         ri = np.clip(np.rint(r), 0, self.rows - 1).astype(np.int64)

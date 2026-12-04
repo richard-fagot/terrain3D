@@ -30,6 +30,8 @@ class SurfaceClass(IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class PanoramaSpec:
+    """Grille du panorama équirectangulaire (0,1° par défaut, −20° à +30° en élévation)."""
+
     az_res_deg: float = 0.1
     el_res_deg: float = 0.1
     el_min_deg: float = -20.0
@@ -39,10 +41,12 @@ class PanoramaSpec:
 
     @property
     def width(self) -> int:
+        """Nombre de colonnes (une par pas d'azimut)."""
         return int(round(self.az_span_deg / self.az_res_deg))
 
     @property
     def height(self) -> int:
+        """Nombre de lignes (une par pas d'élévation)."""
         return int(round((self.el_max_deg - self.el_min_deg) / self.el_res_deg))
 
     def azimuths(self) -> NDArray[np.float64]:
@@ -86,6 +90,7 @@ class PanoramaBuffers:
     viewpoint_id: str = ""
 
     def __post_init__(self) -> None:
+        """Vérifie que les buffers ont la forme de `spec` (et `color` H × W × 3 si présent)."""
         expected = (self.spec.height, self.spec.width)
         if self.depth.shape != expected or self.ids.shape != expected:
             raise ValueError(f"Buffers de forme {self.depth.shape}/{self.ids.shape} != {expected}")
@@ -93,4 +98,5 @@ class PanoramaBuffers:
             raise ValueError("color doit être (H, W, 3)")
 
     def object_mask(self, object_index: int) -> NDArray[np.bool_]:
+        """Masque des pixels de l'objet d'index `object_index` (ID 100 + i)."""
         return self.ids == SurfaceClass.OBJECT_BASE + object_index

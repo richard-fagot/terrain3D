@@ -21,6 +21,7 @@ def project_root() -> Path:
 
 
 def default_sources_path() -> Path:
+    """Chemin de `data/sources.json` (variable d'environnement prioritaire)."""
     env = os.environ.get(SOURCES_ENV)
     return Path(env) if env else project_root() / "data" / "sources.json"
 
@@ -38,6 +39,7 @@ class NodataRule:
 
     @staticmethod
     def from_dict(d: dict[str, Any]) -> NodataRule:
+        """Règle de nodata lue dans `sources.json`, avec valeurs par défaut."""
         return NodataRule(
             value=float(d["value"]),
             mask_below=float(d.get("mask_below", -1000.0)),
@@ -92,10 +94,12 @@ class Need:
 
     @property
     def byte_order_code(self) -> str:
+        """Code d'ordre des octets numpy du BIL : `<` (little-endian) ou `>`."""
         return ">" if self.byte_order == "big" else "<"
 
     @staticmethod
     def from_dict(name: str, d: dict[str, Any]) -> Need:
+        """Besoin (couche) construit depuis une entrée `needs` de `sources.json`."""
         native = d.get("native_resolution_m")
         if native is None:
             natives: tuple[float, ...] = ()
@@ -144,18 +148,22 @@ class WfsService:
 
 @dataclass(frozen=True, slots=True)
 class Sources:
+    """Besoins (couches) et services WFS lus depuis `data/sources.json`."""
+
     needs: dict[str, Need]
     wfs: dict[str, WfsService]
     user_agent_discovery: str = ""
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     def need(self, name: str) -> Need:
+        """Besoin `name` ; KeyError explicite s'il est absent."""
         try:
             return self.needs[name]
         except KeyError:
             raise KeyError(f"besoin « {name} » absent de sources.json") from None
 
     def wfs_service(self, name: str) -> WfsService:
+        """Service WFS `name` ; KeyError explicite s'il est absent."""
         try:
             return self.wfs[name]
         except KeyError:
@@ -163,16 +171,19 @@ class Sources:
 
     @property
     def test_zone_bbox(self) -> tuple[float, float, float, float]:
+        """Bbox L93 (xmin, ymin, xmax, ymax) de la zone test."""
         b = self.raw["test_zone"]["bbox_l93"]
         return (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
 
     @property
     def fallback_zone_bbox(self) -> tuple[float, float, float, float]:
+        """Bbox L93 de la zone de secours (sans LiDAR HD)."""
         b = self.raw["fallback_zone"]["bbox_l93"]
         return (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
 
     @staticmethod
     def from_dict(d: dict[str, Any]) -> Sources:
+        """Construit `Sources` depuis le dictionnaire JSON."""
         needs = {k: Need.from_dict(k, v) for k, v in d.get("needs", {}).items()}
         wfs = {
             k: WfsService(

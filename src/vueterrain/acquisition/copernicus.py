@@ -84,6 +84,8 @@ HEAD_TTL_S = 30 * 24 * 3600.0
 
 
 class CopernicusProvider:
+    """Altitudes Copernicus GLO-30 (MNS, EGM2008) lues par GDAL sur S3 (`/vsicurl/`)."""
+
     def __init__(
         self,
         need: Need,
@@ -91,6 +93,7 @@ class CopernicusProvider:
         opener: DatasetOpener | None = None,
         cache: DiskCache | None = None,
     ) -> None:
+        """`opener` injectable (tests) ; `cache` pour le tableau reprojeté et les HEAD."""
         self.need = need
         self.client = client
         self.opener = opener or _open_vsicurl

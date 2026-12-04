@@ -16,12 +16,15 @@ from vueterrain.terrain.texture import DEFAULT_MAX_SIZE, TerrainTexture, build_t
 
 @dataclass(slots=True)
 class TexturedTerrain:
+    """Maillage, texture et maillage `trimesh` prêts à l'export."""
+
     mesh: TerrainMesh
     texture: TerrainTexture | None
     trimesh: trimesh.Trimesh  # coordonnées locales, Z haut, UV planaires
 
 
 def to_trimesh(mesh: TerrainMesh, texture: TerrainTexture | None) -> trimesh.Trimesh:
+    """Convertit le maillage en `trimesh.Trimesh`, UV planaires si texture."""
     tm = trimesh.Trimesh(
         vertices=mesh.vertices.astype(np.float32),
         faces=mesh.faces,

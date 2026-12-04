@@ -24,6 +24,8 @@ _EPS = 1e-6
 
 @dataclass(frozen=True, slots=True)
 class Tile:
+    """Tuile d'une grille : position, dimensions et emprise monde (xmin, ymin, xmax, ymax)."""
+
     row0: int
     col0: int
     rows: int
@@ -44,14 +46,17 @@ class Grid:
 
     @property
     def x0(self) -> float:
+        """Bord ouest de la grille, en mètres Lambert-93."""
         return round((self.ix0 + self.offset) * self.res, 6)
 
     @property
     def y0(self) -> float:
+        """Bord nord de la grille, en mètres Lambert-93."""
         return round((self.iy1 + self.offset) * self.res, 6)
 
     @property
     def bounds(self) -> tuple[float, float, float, float]:
+        """Emprise de la grille (xmin, ymin, xmax, ymax)."""
         return (
             self.x0,
             round(self.y0 - self.rows * self.res, 6),
@@ -61,14 +66,17 @@ class Grid:
 
     @property
     def bbox(self) -> Bbox:
+        """Emprise de la grille sous forme de `Bbox`."""
         return Bbox(*self.bounds)
 
     @property
     def transform(self) -> GeoTransform:
+        """Géotransformation de la grille."""
         return GeoTransform(self.x0, self.y0, self.res)
 
     @property
     def shape(self) -> tuple[int, int]:
+        """Forme de la grille (lignes, colonnes)."""
         return (self.rows, self.cols)
 
     def tiles(self, max_px: int) -> Iterator[Tile]:
@@ -84,6 +92,7 @@ class Grid:
                 yield Tile(r0, c0, h, w, (xmin, ymin, xmax, ymax))
 
     def n_tiles(self, max_px: int) -> int:
+        """Nombre de tuiles produites par `tiles(max_px)`."""
         return math.ceil(self.rows / max_px) * math.ceil(self.cols / max_px)
 
 
@@ -126,6 +135,7 @@ def resample_bilinear(
 
 
 def place(dest: NDArray[np.generic], tile: Tile, data: NDArray[np.generic]) -> None:
+    """Recopie `data` dans `dest` à l'emplacement de la tuile `tile`."""
     dest[tile.row0 : tile.row0 + tile.rows, tile.col0 : tile.col0 + tile.cols] = data
 
 

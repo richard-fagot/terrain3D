@@ -16,6 +16,7 @@ EYE_HEIGHT_STANDING = 1.65
 
 
 def normalize_azimuth(az: ArrayLike) -> NDArray[np.float64]:
+    """Ramène des azimuts dans l'intervalle [0, 360[."""
     return np.mod(np.asarray(az, dtype=np.float64), 360.0)
 
 
@@ -50,6 +51,7 @@ class Sector:
     label: str = ""
 
     def weight(self, az: ArrayLike) -> NDArray[np.float64]:
+        """Poids directionnel : 1 dans l'arc, cosinus jusqu'à `falloff_deg`, puis 0."""
         d = angular_distance_to_arc(az, self.az_start, self.az_end)
         if self.falloff_deg <= 0:
             return (d == 0).astype(np.float64)
@@ -76,6 +78,7 @@ class Viewpoint:
 
     @property
     def eye_z(self) -> float:
+        """Altitude de l'œil (NGF) : sol plus hauteur d'œil ; ValueError si non posé."""
         if self.ground_z is None:
             raise ValueError(f"Viewpoint {self.id}: ground_z non renseigné (poser sur le MNT)")
         return self.ground_z + self.eye_height
@@ -88,6 +91,7 @@ class Viewpoint:
         return np.max(np.stack([s.weight(a) for s in self.sectors]), axis=0)
 
     def with_ground(self, ground_z: float) -> Viewpoint:
+        """Copie du point de vue posé à l'altitude `ground_z`."""
         return Viewpoint(
             self.id,
             self.x,

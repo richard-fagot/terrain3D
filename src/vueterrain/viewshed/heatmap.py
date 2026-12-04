@@ -69,6 +69,7 @@ def impact_score_array(
 
 
 def slope_percent(dtm: Raster) -> Raster:
+    """Pente du MNT en pourcentage (gradient numpy)."""
     z = np.asarray(dtm.data, dtype=np.float64)
     gy, gx = np.gradient(z, dtm.res)
     return Raster((100.0 * np.hypot(gx, gy)).astype(np.float32), dtm.transform, dtm.crs)
@@ -88,6 +89,7 @@ class ProjectionHeatmapComputer:
         chunk_pixels: int = 4_000_000,
         tie_resolution: float = 0.01,
     ) -> None:
+        """`n_validate` positions validées par rendu exact ; écart minimal `min_separation_m`."""
         self.renderer = renderer or RayMarchRenderer()
         self.evaluator = evaluator or PanoramaImpactEvaluator()
         self.n_validate = n_validate
@@ -109,6 +111,7 @@ class ProjectionHeatmapComputer:
         max_slope_pct: float = 15.0,
         progress: ProgressCallback | None = None,
     ) -> HeatmapResult:
+        """Carte de chaleur : positions au pas `step_m`, exclusions, top N validé."""
         if len(viewpoints) != len(references) or not viewpoints:
             raise ValueError("Il faut autant de panoramas de référence que de points de vue (>0)")
         vps = [place_viewpoint(scene, v) for v in viewpoints]

@@ -513,9 +513,7 @@ def generate_terrain(
 
     fn = export_fn or export_all
     near, err = mesh_settings(_session_bbox_l93(session), opt)
-    files = fn(
-        scene, out, session.viewpoints, session.objects, cb, near_radius=near, max_error=err
-    )
+    files = fn(scene, out, session.viewpoints, session.objects, cb, near_radius=near, max_error=err)
     for w in canopy_warnings(files, session.viewpoints):
         if w not in warnings:
             warnings.append(w)

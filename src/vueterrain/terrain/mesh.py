@@ -42,10 +42,12 @@ class TerrainMesh:
 
     @property
     def n_vertices(self) -> int:
+        """Nombre de sommets."""
         return int(self.vertices.shape[0])
 
     @property
     def n_faces(self) -> int:
+        """Nombre de triangles."""
         return int(self.faces.shape[0])
 
     def uv(self, extent: Bbox | None = None) -> NDArray[np.float32]:

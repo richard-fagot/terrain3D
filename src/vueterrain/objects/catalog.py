@@ -10,6 +10,8 @@ from vueterrain.domain import ObjectShape, SceneObject
 
 @dataclass(frozen=True, slots=True)
 class ObjectTemplate:
+    """Gabarit paramétrique du catalogue : forme, dimensions par défaut, couleur, note."""
+
     key: str
     label: str
     shape: ObjectShape

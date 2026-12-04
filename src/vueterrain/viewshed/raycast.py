@@ -120,6 +120,7 @@ class PixelWindow:
 
     @property
     def empty(self) -> bool:
+        """Vrai si la fenêtre ne contient aucun pixel."""
         return self.rows.size == 0 or self.cols.size == 0
 
 

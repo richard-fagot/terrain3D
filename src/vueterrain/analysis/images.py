@@ -33,6 +33,7 @@ HIGHLIGHT = np.array([255.0, 30.0, 30.0])
 
 
 def font(size: int = 12) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Police d'interface de taille `size` (délègue à `ui_font`)."""
     return ui_font(size)
 
 

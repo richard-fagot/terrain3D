@@ -58,6 +58,7 @@ class RayHorizonComputer:
         max_step_frac: float = 1.0,
         chunk_elems: int = 4_000_000,
     ) -> None:
+        """Crée le calculateur ; paramètres détaillés dans la docstring de la classe."""
         self.refraction_k = refraction_k
         self.earth_radius_m = earth_radius_m
         self.min_step_frac = min_step_frac

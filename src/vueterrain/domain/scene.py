@@ -42,6 +42,7 @@ class TerrainScene:
     warnings: tuple[str, ...] = ()  # avertissements d'acquisition (replis, trous, sursol absent)
 
     def __post_init__(self) -> None:
+        """Vérifie que le MNT et le MNS partagent la même grille."""
         if self.dtm.shape != self.dsm.shape or self.dtm.transform != self.dsm.transform:
             raise ValueError("dtm et dsm doivent partager la même grille")
 
@@ -51,6 +52,7 @@ class TerrainScene:
         return Raster(chm, self.dtm.transform, self.dtm.crs)
 
     def ground_z(self, x: float, y: float) -> float:
+        """Altitude du MNT en (x, y) ; ValueError si le point est en nodata."""
         z = float(self.dtm.sample(x, y)[0])
         if np.isnan(z):
             raise ValueError(f"Pas d'altitude MNT en ({x:.2f}, {y:.2f})")
@@ -67,6 +69,7 @@ class Session:
     output_dir: str = "out"
 
     def to_dict(self) -> dict[str, Any]:
+        """Sérialise la session (version 1) en dictionnaire JSON."""
         return {
             "version": 1,
             "bbox": self.bbox.to_dict() if self.bbox else None,
@@ -112,6 +115,7 @@ class Session:
 
     @staticmethod
     def from_dict(d: dict[str, Any]) -> Session:
+        """Reconstruit une session depuis `to_dict`."""
         return Session(
             bbox=Bbox.from_dict(d["bbox"]) if d.get("bbox") else None,
             viewpoints=[

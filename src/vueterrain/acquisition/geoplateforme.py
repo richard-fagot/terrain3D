@@ -88,16 +88,19 @@ class GeoplateformeElevationProvider:
         use_geotiff: bool = False,
         copernicus_opener: DatasetOpener | None = None,
     ) -> None:
+        """Fournisseur altimétrique ; `use_geotiff` demande le GeoTIFF au lieu du BIL."""
         self._ctx = _Context(sources, client, cache)
         self.use_geotiff = use_geotiff
         self._copernicus_opener = copernicus_opener
 
     @property
     def client(self) -> HttpClient:
+        """Client HTTP utilisé par le fournisseur."""
         return self._ctx.client
 
     @property
     def cache(self) -> DiskCache:
+        """Cache disque utilisé par le fournisseur."""
         return self._ctx.cache
 
     # ------------------------------------------------------------------ API publique
@@ -108,6 +111,7 @@ class GeoplateformeElevationProvider:
         kind: SurfaceKind,
         progress: ProgressFn | None = None,
     ) -> Raster:
+        """MNT, MNS ou relief lointain (`kind`) sur `bbox.snap(resolution)`, avec replis."""
         if kind == SurfaceKind.ORTHO:
             raise ValueError("SurfaceKind.ORTHO : utiliser GeoplateformeOrthoProvider")
         if kind == SurfaceKind.FAR_DEM:
@@ -377,11 +381,13 @@ class GeoplateformeOrthoProvider:
         client: HttpClient | None = None,
         cache: DiskCache | None = None,
     ) -> None:
+        """Fournisseur de l'ortho ; mêmes dépendances par défaut que l'altimétrie."""
         self._ctx = _Context(sources, client, cache)
 
     def get_ortho(
         self, bbox: Bbox, resolution: float | None = None, progress: ProgressFn | None = None
     ) -> Raster:
+        """Ortho RGB sur `bbox` ; repli Ortho-Express si moins de 90 % de pixels utiles."""
         ctx = self._ctx
         need = ctx.sources.need("ortho")
         res = resolution or need.requested_resolution_m or need.native_res

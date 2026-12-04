@@ -20,6 +20,7 @@ GLTF_TO_LOCAL = np.linalg.inv(LOCAL_TO_GLTF)
 
 
 def to_gltf_axes(mesh: trimesh.Trimesh, texture: TerrainTexture | None = None) -> trimesh.Trimesh:
+    """Maillage en repère glTF (Y haut, (est, altitude, −nord)), normales lissées."""
     out = mesh.copy()
     if texture is not None and isinstance(out.visual, trimesh.visual.TextureVisuals):
         # copy() ré-encode l'image en PIL « sans format » : on remet le JPEG d'origine
@@ -125,5 +126,6 @@ def write_ply(terrain: TexturedTerrain, path: Path, comment: str = "") -> Path:
 
 
 def dump_json(path: Path, data: dict[str, Any]) -> Path:
+    """Écrit `data` en JSON UTF-8 (indentation 2) et retourne le chemin."""
     Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return Path(path)

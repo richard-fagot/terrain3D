@@ -49,7 +49,10 @@ class HostNotAllowedError(AcquisitionError):
 
 
 class HttpStatusError(AcquisitionError):
+    """Réponse HTTP d'erreur d'un service (statut et URL conservés)."""
+
     def __init__(self, status: int, url: str, detail: str = "") -> None:
+        """Message « HTTP <statut> sur <url> » ; conserve `status` et `url`."""
         super().__init__(f"HTTP {status} sur {url} {detail}".strip())
         self.status = status
         self.url = url
@@ -60,6 +63,7 @@ class ServiceExceptionError(AcquisitionError):
 
 
 def host_of(url: str) -> str:
+    """Nom d'hôte en minuscules d'une URL (chaîne vide si absent)."""
     return (urlsplit(url).hostname or "").lower()
 
 
@@ -73,6 +77,7 @@ def check_host(url: str) -> str:
 
 
 def parse_service_exception(text: str) -> str:
+    """Message lisible d'un document d'exception OGC (ServiceException, ExceptionText)."""
     m = re.search(r"<(?:ows:)?(?:ServiceException|ExceptionText)[^>]*>(.*?)</", text, re.S)
     body = m.group(1) if m else text[:300]
     return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", body)).strip()
@@ -80,6 +85,8 @@ def parse_service_exception(text: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class RequestRecord:
+    """Entrée du journal réseau : méthode, hôte, URL, statut et numéro de tentative."""
+
     method: str
     host: str
     url: str
@@ -101,6 +108,7 @@ class HttpClient:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """`transport` injectable (tests), `max_rps` débit max, retry exponentiel, sleep/clock."""
         self._client = httpx.Client(
             transport=transport,
             headers={"User-Agent": USER_AGENT},
@@ -127,6 +135,7 @@ class HttpClient:
         return {r.host for r in self.requests[since:]}
 
     def reset_journal(self) -> None:
+        """Vide le journal des requêtes."""
         self.requests.clear()
 
     def note_external(self, url: str) -> str:
@@ -228,14 +237,17 @@ class HttpClient:
         ogc_check: bool = True,
         ok_statuses: tuple[int, ...] = (),
     ) -> httpx.Response:
+        """GET contrôlé : hôte en liste blanche, retry, détection des exceptions OGC."""
         return self.request(
             "GET", url, params=params, headers=headers, ogc_check=ogc_check, ok_statuses=ok_statuses
         )
 
     def head(self, url: str, *, ok_statuses: tuple[int, ...] = (404,)) -> httpx.Response:
+        """HEAD sur `url` ; un 404 est accepté par défaut (test d'existence)."""
         return self.request("HEAD", url, ogc_check=False, ok_statuses=ok_statuses)
 
     def close(self) -> None:
+        """Ferme le client httpx sous-jacent."""
         self._client.close()
 
 
@@ -251,5 +263,6 @@ def default_client() -> HttpClient:
 
 
 def set_default_client(client: HttpClient | None) -> None:
+    """Remplace le client partagé du processus (None pour le réinitialiser)."""
     global _DEFAULT
     _DEFAULT = client

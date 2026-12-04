@@ -130,3 +130,33 @@ def test_zip_files(tmp_path: Path) -> None:
     p = tmp_path / "z.zip"
     p.write_bytes(data)
     assert zipfile.ZipFile(p).namelist() == ["a.txt"]
+
+
+def test_mesh_settings_auto_and_override() -> None:
+    small, large = Bbox(0, 0, 200, 200), Bbox(0, 0, 500, 500)
+    assert pl.mesh_settings(small, pl.PipelineOptions()) == (60.0, 0.5)
+    assert pl.mesh_settings(large, pl.PipelineOptions()) == (40.0, 1.0)
+    assert pl.mesh_settings(large, pl.PipelineOptions(max_error_m=0.5, near_radius_m=60.0)) == (
+        60.0,
+        0.5,
+    )
+    warm, cold = pl.estimate_duration_s(large)
+    assert 20 < warm < cold
+
+
+def test_generate_passes_mesh_settings_and_warns_under_canopy(tmp_path: Path) -> None:
+    seen: dict[str, float] = {}
+
+    def fake_export(scene, out, vps, objs, progress=None, **kw):  # type: ignore[no-untyped-def]
+        seen.update(kw)
+        meta = tmp_path / "metadata.json"
+        meta.write_text('{"viewpoints": [{"id": "pv1", "dsm_minus_dtm_m": 6.0}]}')
+        return {"terrain.glb": tmp_path / "terrain.glb", "metadata.json": meta}
+
+    def fake(bbox, vps=(), far=0.0, progress=None, **kw):  # type: ignore[no-untyped-def]
+        return AcquisitionResult(make_scene(100.0), [], {}, set())
+
+    s = Session(bbox=BBOX, viewpoints=[pl.make_viewpoint("pv1", 550050.0, 6237750.0, 1.1)])
+    gen = pl.generate_terrain(s, tmp_path, acquire_fn=fake, export_fn=fake_export)
+    assert seen == {"near_radius": 60.0, "max_error": 0.5}
+    assert any("canopée" in w for w in gen.warnings)

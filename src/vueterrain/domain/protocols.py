@@ -37,18 +37,22 @@ class ElevationProvider(Protocol):
     `Raster.provenance` décrit la/les source(s) effectivement utilisées (replis inclus).
     """
 
-    def get_elevation(self, bbox: Bbox, resolution: float, kind: SurfaceKind) -> Raster: ...
+    def get_elevation(self, bbox: Bbox, resolution: float, kind: SurfaceKind) -> Raster:
+        """Altimétrie `kind` sur `bbox` au pas `resolution` (voir la classe)."""
 
 
 @runtime_checkable
 class OrthoProvider(Protocol):
     """Fournit une orthophoto RGB uint8 (rows, cols, 3) en EPSG:2154."""
 
-    def get_ortho(self, bbox: Bbox, resolution: float) -> Raster: ...
+    def get_ortho(self, bbox: Bbox, resolution: float) -> Raster:
+        """Orthophoto RGB sur `bbox` au pas `resolution`."""
 
 
 @runtime_checkable
 class HorizonComputer(Protocol):
+    """Calcule le profil d'horizon d'un point de vue à partir d'un MNT."""
+
     def compute(
         self,
         dem: Raster,
@@ -97,6 +101,8 @@ class PanoramaRenderer(Protocol):
 
 @runtime_checkable
 class ImpactEvaluator(Protocol):
+    """Calcule les métriques d'impact des objets à partir des buffers de rendu."""
+
     def evaluate(
         self,
         reference: PanoramaBuffers,
@@ -105,11 +111,14 @@ class ImpactEvaluator(Protocol):
         viewpoint: Viewpoint,
         params: ImpactParams,
         horizon: HorizonProfile | None = None,
-    ) -> list[ObjectMetrics]: ...
+    ) -> list[ObjectMetrics]:
+        """Métriques de chaque objet pour un point de vue (`horizon` optionnel)."""
 
 
 @runtime_checkable
 class HeatmapComputer(Protocol):
+    """Calcule la carte de chaleur d'un objet sur les positions candidates."""
+
     def compute(
         self,
         scene: TerrainScene,
@@ -120,4 +129,5 @@ class HeatmapComputer(Protocol):
         step_m: float = 1.0,
         max_slope_pct: float = 15.0,
         progress: ProgressCallback | None = None,
-    ) -> HeatmapResult: ...
+    ) -> HeatmapResult:
+        """Carte de chaleur `HeatmapResult` pour `template` sur les points de vue."""

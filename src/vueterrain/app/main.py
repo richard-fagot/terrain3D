@@ -106,7 +106,13 @@ def current_session() -> Session:
 
 
 def options() -> pl.PipelineOptions:
-    return pl.PipelineOptions(max_side_m=float(ss.max_side))
+    auto = bool(ss.get("adv_auto", True))
+    return pl.PipelineOptions(
+        max_side_m=float(ss.max_side),
+        max_error_m=None if auto else float(ss.get("adv_err", 0.5)),
+        near_radius_m=None if auto else float(ss.get("adv_near", 60.0)),
+        mid_radius_m=None if ss.get("adv_mid", True) else 0.0,
+    )
 
 
 def bbox_message(bbox: Bbox | None) -> str | None:
@@ -323,6 +329,17 @@ def sidebar() -> None:
             format_func=lambda k: bms[k].label,
         )
         st.text_input("Dossier de sortie", key="out_dir")
+        with st.expander("Avancé"):
+            st.checkbox(
+                "Maillage automatique (erreur 1,0 m au-delà de 400 m de côté, sinon 0,5 m)",
+                value=True,
+                key="adv_auto",
+            )
+            if not ss.get("adv_auto", True):
+                st.number_input("Erreur verticale max (m)", 0.1, 5.0, 0.5, 0.1, key="adv_err")
+                st.number_input("Rayon de détail (m)", 10.0, 200.0, 60.0, key="adv_near")
+            st.checkbox("Anneau intermédiaire de 2 km (plus lent à froid)", True, key="adv_mid")
+            st.checkbox("Contrôle Panoramax (réseau, optionnel)", False, key="adv_pano")
         st.subheader("Centrer la carte")
         st.text_input("latitude, longitude", key="center_text", placeholder="43.2235, 1.1562")
         st.button("Centrer", key="btn_center", on_click=cb_recenter)
@@ -360,6 +377,11 @@ def zone_panel() -> None:
             st.error(msg)
         else:
             st.success(f"Zone acceptée (limite {ss.max_side:g} × {ss.max_side:g} m).")
+            warm, cold = pl.estimate_duration_s(b, options())
+            st.caption(
+                f"Durée estimée de la génération : ≈ {warm:.0f} s (données en cache) à "
+                f"≈ {cold:.0f} s (premier téléchargement)."
+            )
     with st.expander("Saisie manuelle de la zone"):
         st.text_input(
             "xmin,ymin,xmax,ymax", key="manual_bbox", placeholder="550000,6237700,550200,6237900"
@@ -523,7 +545,7 @@ def download_buttons(prefix: str) -> None:
 def run_generation() -> None:
     s = Session.from_dict(current_session().to_dict())  # instantané
     s.output_dir = str(ss.out_dir)
-    key = pl.session_digest(s, ss.max_side)
+    key = pl.session_digest(s, options())
     if ss.gen is not None and ss.gen_key == key:
         st.info("Terrain déjà généré pour cette session : résultat réutilisé, aucun recalcul.")
         return
@@ -565,9 +587,7 @@ def generate_panel() -> None:
         st.caption("Dessinez d'abord un rectangle sur la carte.")
     gen = ss.gen
     if gen is not None:
-        fresh = ss.gen_key == pl.session_digest(
-            Session.from_dict({**s.to_dict(), "output_dir": str(ss.out_dir)}), ss.max_side
-        )
+        fresh = ss.gen_key == pl.session_digest(s, options())
         st.caption(
             f"Terrain dans `{gen.out_dir}`"
             + ("" if fresh else " (session modifiée depuis : « Générer » pour mettre à jour)")
@@ -588,7 +608,7 @@ def run_analysis_ui() -> None:
     s.output_dir = str(ss.out_dir)
     hm = ss.get("heatmap_obj", "(aucune)")
     heatmap_for = None if hm in (None, "(aucune)") else hm
-    key = pl.session_digest(s, ss.max_side, heatmap_for)
+    key = pl.session_digest(s, options(), heatmap_for, bool(ss.get("adv_pano", False)))
     if ss.ana is not None and ss.ana_key == key:
         st.info("Résultats à jour pour cette session : aucun recalcul.")
         return
@@ -599,7 +619,15 @@ def run_analysis_ui() -> None:
 
     scene = ss.scene if ss.scene_key == pl.scene_key(s, options()) else None
     try:
-        res = pl.analyze(s, scene, ss.out_dir, cb, heatmap_for=heatmap_for, options=options())
+        res = pl.analyze(
+            s,
+            scene,
+            ss.out_dir,
+            cb,
+            heatmap_for=heatmap_for,
+            options=options(),
+            with_panoramax=bool(ss.get("adv_pano", False)),
+        )
     except pl.SurfaceLimitError as e:
         st.error(str(e))
         return

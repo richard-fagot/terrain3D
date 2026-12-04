@@ -109,12 +109,15 @@ def surface_kind(r: Raster) -> str:
 
 
 def ring_info(role: str, r: Raster, x: float, y: float) -> RingInfo:
+    """Décrit un anneau de rendu : rôle, résolution, nature de surface et sources."""
     srcs = "; ".join(dict.fromkeys(f"{p.source} [{p.layer}]" for p in r.provenance)) or "?"
     return RingInfo(role, r.res, surface_kind(r), srcs, reach_distance(r.bbox, x, y))
 
 
 @dataclass(slots=True)
 class ViewpointResult:
+    """Résultats d'un point de vue : horizon, panoramas et métriques."""
+
     viewpoint: Viewpoint  # posé sur le MNT
     horizon: HorizonProfile | None
     reference: PanoramaBuffers
@@ -154,6 +157,7 @@ class AnalysisResult:
     heatmap_initial_in_sector: bool | None = None
 
     def metrics_for(self, object_id: str) -> list[ObjectMetrics]:
+        """Métriques de l'objet `object_id`, tous points de vue confondus."""
         return [m for m in self.metrics if m.object_id == object_id]
 
     def weighted_score(self, object_id: str) -> float:

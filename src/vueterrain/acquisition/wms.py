@@ -67,13 +67,18 @@ def check_image(raw: bytes, w: int | None = None, h: int | None = None) -> None:
 
 @dataclass(frozen=True, slots=True)
 class LidarCoverage:
+    """Couverture LiDAR HD d'une emprise : nombre de dalles, fraction, noms."""
+
     n_tiles: int
     fraction: float  # part de la bbox couverte par l'emprise des dalles de l'index
     tiles: tuple[str, ...]
 
 
 class WmsFetcher:
+    """GetMap WMS-R et features WFS, avec cache disque et contrôle des hôtes."""
+
     def __init__(self, client: HttpClient, cache: DiskCache) -> None:
+        """`client` HTTP et `cache` utilisés par toutes les requêtes."""
         self.client = client
         self.cache = cache
 
@@ -88,6 +93,7 @@ class WmsFetcher:
         fmt: str,
         res: float,
     ) -> bytes:
+        """GetMap WMS 1.3.0 : octets bruts de l'image `fmt` pour `bbox` (en cache)."""
         crs = need.crs or "EPSG:2154"
         key = DiskCache.make_key(need.service + "|" + need.url, layer, bbox, res, fmt, f"{w}x{h}")
 
@@ -154,6 +160,7 @@ class WmsFetcher:
     def fetch_rgb(
         self, need: Need, layer: str, grid: Grid, progress: ProgressFn | None = None
     ) -> NDArray[np.uint8]:
+        """Ortho RGB uint8 de la grille, tuilée selon `need.tile_px`."""
         fmt = need.format or "image/jpeg"
         out = np.zeros((*grid.shape, 3), dtype=np.uint8)
         tiles = list(grid.tiles(need.tile_px))
@@ -171,6 +178,7 @@ class WmsFetcher:
     def wfs_features(
         self, svc: WfsService, bbox: tuple[float, float, float, float]
     ) -> list[dict[str, Any]]:
+        """Features GeoJSON d'un WFS (GetFeature) dans `bbox`, en cache 7 jours."""
         key = DiskCache.make_key("WFS|" + svc.url, svc.typename, bbox, 0.0, "json")
 
         def fetch() -> bytes:

@@ -86,6 +86,7 @@ def read_horizon_csv(
     max_distance_m: float = 50_000.0,
     refraction_k: float = REFRACTION_K,
 ) -> HorizonProfile:
+    """Relit un CSV d'horizon (azimut, élévation, distance) ; lignes `#` ignorées."""
     lines = [
         ln
         for ln in Path(path).read_text(encoding="utf-8").splitlines()

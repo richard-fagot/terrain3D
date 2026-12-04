@@ -24,6 +24,8 @@ MIN_BAND_PX = 30  # en dessous, le biais n'est pas estimé (0)
 
 @dataclass(frozen=True, slots=True)
 class BlendInfo:
+    """Raccord LiDAR HD / RGE ALTI : biais estimé, dispersion et largeur du fondu."""
+
     applied: bool
     bias_m: float = 0.0  # médiane de (LiDAR − RGE) sur la bande
     std_m: float = 0.0  # écart-type de (LiDAR − RGE) sur la bande
@@ -31,6 +33,7 @@ class BlendInfo:
     fade_m: float = FADE_M
 
     def note(self) -> str:
+        """Ligne de provenance décrivant le raccord (appliqué ou non)."""
         if not self.applied:
             return (
                 f"raccord LiDAR/RGE ALTI : recouvrement insuffisant ({self.n_band} px), "

@@ -47,6 +47,7 @@ class ImpactParams:
     horizon_saturation_deg: float = 10.0
 
     def __post_init__(self) -> None:
+        """Valide les saturations (> 0) et les poids du score (>= 0)."""
         if self.solid_angle_saturation_sr <= 0 or self.horizon_saturation_deg <= 0:
             raise ValueError("Les saturations du score doivent être > 0")
         if min(self.w_landscape, self.w_horizon, self.w_solid_angle) < 0:
@@ -57,6 +58,8 @@ class ImpactParams:
 
 @dataclass(frozen=True, slots=True)
 class ObjectMetrics:
+    """Métriques d'impact d'un objet depuis un point de vue (score 0–100 inclus)."""
+
     object_id: str
     viewpoint_id: str
     visible: bool
@@ -72,6 +75,8 @@ class ObjectMetrics:
 
 @dataclass(frozen=True, slots=True)
 class CandidatePosition:
+    """Position candidate de la heatmap : score estimé, score validé et indicateurs."""
+
     x: float
     y: float
     score: float  # score combiné multi-points de vue (0-100, plus bas = moins gênant)

@@ -39,6 +39,7 @@ SUN_ELEV = 45.0
 
 
 def parse_args() -> argparse.Namespace:
+    """Lit les options après `--` (dossier, rendu, échantillons, point de vue…)."""
     argv = sys.argv
     args = argv[argv.index("--") + 1 :] if "--" in argv else []
     p = argparse.ArgumentParser(prog="import_blender.py")
@@ -64,6 +65,7 @@ def sun_rotation(az_deg: float, elev_deg: float) -> Any:
 def make_camera(
     name: str, loc: tuple[float, float, float], az: float, elev: float, pano: bool
 ) -> Any:
+    """Crée une caméra Blender ; `pano` : caméra panoramique équirectangulaire."""
     cam = bpy.data.cameras.new(name)
     if pano:
         cam.type = "PANO"
@@ -86,6 +88,7 @@ def make_camera(
 
 
 def setup_world() -> None:
+    """Crée le monde Blender : ciel procédural, ou couleur de repli."""
     world = bpy.data.worlds.new("VueTerrainSky")
     if bpy.app.version < (5, 0, 0):  # Blender 5 : arbre de nœuds toujours présent
         world.use_nodes = True
@@ -138,6 +141,7 @@ def add_ground_plane(z: float, size: float = 40000.0) -> None:
 
 
 def heading_for(vp: dict, forced: float | None) -> float:
+    """Azimut de visée : option forcée, sinon défaut du point de vue, sinon secteur ou sud."""
     if forced is not None:
         return forced
     if vp.get("default_azimuth_deg") is not None:
@@ -150,6 +154,7 @@ def heading_for(vp: dict, forced: float | None) -> float:
 
 
 def render_to(scene: Any, cam: Any, path: Path, w: int, h: int, samples: int) -> None:
+    """Rend la vue de la caméra `cam` vers le fichier PNG `path`."""
     scene.camera = cam
     scene.render.resolution_x, scene.render.resolution_y = w, h
     scene.render.resolution_percentage = 100
@@ -160,6 +165,7 @@ def render_to(scene: Any, cam: Any, path: Path, w: int, h: int, samples: int) ->
 
 
 def main() -> None:
+    """Point d'entrée : importe le GLB, pose soleil et caméras, rend si demandé."""
     a = parse_args()
     folder = Path(a.folder).resolve()
     meta = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))

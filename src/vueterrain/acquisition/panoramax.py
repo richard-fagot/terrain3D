@@ -34,6 +34,8 @@ MAX_CANDIDATES = 5
 
 @dataclass(frozen=True, slots=True)
 class Panoramax360:
+    """Photo 360° Panoramax retenue : position, distance, cap, licence et fichier local."""
+
     id: str
     api: str
     x: float  # L93
@@ -51,6 +53,7 @@ class Panoramax360:
 
 
 def is_360(props: dict[str, Any]) -> bool:
+    """Vrai si les propriétés STAC décrivent une image 360° (champ de vue ou ratio 2:1)."""
     io = props.get("pers:interior_orientation") or {}
     if io.get("field_of_view") == 360:
         return True

@@ -82,6 +82,7 @@ def place_object(scene: TerrainScene, obj: SceneObject) -> SceneObject:
 
 
 def hex_to_rgb(color: str) -> F64:
+    """Couleur « #RRGGBB » ou « #RGB » en triplet 0–255 ; bois par défaut si invalide."""
     h = color.lstrip("#")
     if len(h) == 3:
         h = "".join(ch * 2 for ch in h)
@@ -92,6 +93,7 @@ def hex_to_rgb(color: str) -> F64:
 
 
 def light_vector(az_deg: float = 315.0, alt_deg: float = 45.0) -> F64:
+    """Vecteur unitaire vers la source lumineuse (azimut et hauteur en degrés)."""
     a, e = math.radians(az_deg), math.radians(alt_deg)
     return np.array([math.sin(a) * math.cos(e), math.cos(a) * math.cos(e), math.sin(e)])
 
@@ -123,6 +125,7 @@ class RayMarchRenderer:
         light_az_deg: float = 315.0,
         light_alt_deg: float = 45.0,
     ) -> None:
+        """Paramètres du lancer de rayons (pas, lot mémoire, horizon, courbure, lumière)."""
         self.min_step_frac = min_step_frac
         self.max_step_frac = max_step_frac
         self.chunk_elems = chunk_elems

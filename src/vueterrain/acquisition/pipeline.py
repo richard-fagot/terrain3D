@@ -35,6 +35,8 @@ MAX_FILL_FRACTION = 0.5  # au-delà, on ne comble pas : la scène serait fictive
 
 @dataclass(slots=True)
 class AcquisitionResult:
+    """Résultat de `acquire` : scène, avertissements, photos Panoramax, hôtes et cache utilisés."""
+
     scene: TerrainScene
     warnings: list[str] = field(default_factory=list)
     panoramax: dict[int, Panoramax360 | None] = field(default_factory=dict)

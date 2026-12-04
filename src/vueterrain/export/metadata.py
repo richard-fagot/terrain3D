@@ -20,6 +20,7 @@ AXES_NOTE = (
 
 
 def collect_provenance(scene: TerrainScene) -> list[Provenance]:
+    """Provenances de toutes les couches de la scène (MNT, MNS, ortho, relief lointain)."""
     out: list[Provenance] = []
     for r in (scene.dtm, scene.dsm, scene.ortho, scene.far_dem):
         if r is not None:
@@ -40,6 +41,7 @@ def attributions(prov: Sequence[Provenance]) -> list[str]:
 
 
 def viewpoint_record(vp: Viewpoint, scene: TerrainScene) -> dict[str, Any]:
+    """Enregistrement JSON d'un point de vue : altitudes, œil, MNS − MNT, repère local."""
     gz = vp.ground_z if vp.ground_z is not None else scene.ground_z(vp.x, vp.y)
     fr = scene.frame
     eye_z = gz + vp.eye_height
@@ -77,6 +79,7 @@ def viewpoint_record(vp: Viewpoint, scene: TerrainScene) -> dict[str, Any]:
 
 
 def object_record(obj: SceneObject) -> dict[str, Any]:
+    """Enregistrement JSON d'un objet (forme sous forme de texte)."""
     d = asdict(obj)
     d["shape"] = obj.shape.value
     return d
@@ -90,6 +93,7 @@ def build_metadata(
     mesh_stats: dict[str, Any],
     files: Sequence[str],
 ) -> dict[str, Any]:
+    """Dictionnaire de `metadata.json` : repère, attributions, provenance, maillage, objets."""
     prov = collect_provenance(scene)
     fr = scene.frame
     return {
