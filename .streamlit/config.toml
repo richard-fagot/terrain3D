@@ -1,0 +1,6 @@
+# Aucun envoi de statistiques d'usage (hôte data.streamlit.io hors liste autorisée, ADR 0009).
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

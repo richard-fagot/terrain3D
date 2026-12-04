@@ -10,8 +10,8 @@ Légende statut : ⬜ à faire · 🟡 en cours · ✅ terminé (gate passé) ·
 | 2b | Acquisition complète (cache, replis, trous) | acquisition-dev | `acquisition/` + tests | zone test téléchargée, trous détectés, cache efficace | ✅ |
 | 3 | Terrain 3D texturé + exports | terrain-dev | `terrain/`, `export/`, script Blender | GLB ouvert par Blender ET F3D (capture CLI) | ✅ (passe de finition en cours) |
 | 4 | Horizon lointain + rendu réel + métriques + heatmap | viewshed-architect | panorama réel, CSV horizon, heatmap | panorama réel produit, horizon cohérent (Panoramax si dispo) | ✅ (passe de finition en cours) |
-| 5 | UI Streamlit + CLI | ui-dev | `app/`, `cli.py` | parcours complet sans code | ⬜ |
-| 6 | Documentation et attributions | docs-writer | README, guide, attributions | README installation en 3 commandes | ⬜ |
+| 5 | UI Streamlit + CLI | ui-dev | `app/`, `cli.py` | parcours complet sans code | 🟡 (gate en revue) |
+| 6 | Documentation et attributions | docs-writer | README, guide, attributions | README installation en 3 commandes | 🟡 (2e passe UI/CLI) |
 | 7 | Revue finale | reviewer | rapport de revue | aucun point bloquant | ⬜ |
 
 Après chaque phase : test-runner → reviewer → corrections → mise à jour de ce fichier et de CLAUDE.md.
@@ -49,6 +49,12 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
 - Phase 3 : gate validé (GeoTIFF = source à 0,000 m sur 2000 pts, GLB brut orienté et texturé,
   maillage manifold, erreur exacte 0,498 m). Passe de finition : `vertical_error` exact, NaN +
   décimation, tests sensibles au miroir/demi-pixel, §7.2 vs référence indépendante, perf 500 m.
+
+- Passes de finition 2b/3/4 terminées (cascade par défaut : anneau MNS 1 m → 5 m max sur 2 km,
+  far 100 km à 50 m ; Panoramax borné ; maillage : vertical_error exact, NaN, ADR 0008).
+- Phase 5 : UI Streamlit + CLI + façade `pipeline.py` livrées (221 tests). Carte vérifiée en
+  headless après ouverture des CDN Leaflet ; télémétrie Streamlit découverte et désactivée (ADR 0009).
+- Phase 6 : 1re passe (README, GUIDE, ATTRIBUTIONS, docstrings) ; 2e passe UI/CLI à faire.
 
 ## Dette reportée (mineurs de revue)
 - Phase 2b (acquisition-dev) : règle nodata différenciée (LiDAR natif : égalité exacte -9999, pas de

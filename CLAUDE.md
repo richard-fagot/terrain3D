@@ -15,6 +15,8 @@ Spécification complète : `docs/SPEC.md`. Plan et statut : `docs/PLAN.md`. Déc
 - **100 % gratuit, sans clé** : hôtes autorisés = `data.geopf.fr`, Copernicus DEM sur AWS open data
   (`copernicus-dem-30m.s3*.amazonaws.com`), Panoramax (`api.panoramax.xyz`, `panoramax.ign.fr`, assets sur `panoramax.openstreetmap.fr`),
   tuiles OSM (`tile.openstreetmap.org`). Aucun autre hôte réseau dans le code.
+  Côté navigateur uniquement (UI) : CDN de Leaflet/jQuery (`cdn.jsdelivr.net`,
+  `cdnjs.cloudflare.com`, `code.jquery.com`) ; télémétrie Streamlit désactivée (ADR 0009).
 - Ne jamais coder en dur un nom de couche IGN : lire `data/sources.json` (produit par la découverte
   GetCapabilities) ; la découverte est rejouable.
 - Altimétrie : uniquement des formats flottants (BIL float32 / GeoTIFF float32), jamais PNG/JPEG.
