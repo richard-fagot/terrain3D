@@ -43,6 +43,8 @@ def viewpoint_record(vp: Viewpoint, scene: TerrainScene) -> dict[str, Any]:
     gz = vp.ground_z if vp.ground_z is not None else scene.ground_z(vp.x, vp.y)
     fr = scene.frame
     eye_z = gz + vp.eye_height
+    surf = float(scene.dsm.sample(vp.x, vp.y)[0])
+    above = None if surf != surf else surf - gz  # MNS - MNT au point de vue (m)
     default_az = None
     if vp.sectors:
         s = vp.sectors[0]
@@ -55,6 +57,8 @@ def viewpoint_record(vp: Viewpoint, scene: TerrainScene) -> dict[str, Any]:
         "ground_z": gz,
         "eye_height": vp.eye_height,
         "eye_z": eye_z,
+        "eye_on": "dtm (sol nu) ; le maillage affiché est le MNS",
+        "dsm_minus_dtm_m": above,
         "x_local": vp.x - fr.origin_x,
         "y_local": vp.y - fr.origin_y,
         "eye_z_local": eye_z - fr.origin_z,

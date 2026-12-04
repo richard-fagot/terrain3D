@@ -13,6 +13,9 @@ from vueterrain.terrain.query import heights_at
 
 VP = Viewpoint("pv1", 550050.0, 6237750.0, sectors=(Sector(150.0, 240.0),), label="terrasse")
 TOL = 0.05  # SPEC §7.2 : ±5 cm
+SEED = (
+    20260401  # graine fixée : tirages aléatoires reproductibles (consignée ici et dans l'ADR 0008)
+)
 
 
 def _export(tmp_path, **kw):  # type: ignore[no-untyped-def]
@@ -44,12 +47,14 @@ def test_export_all_files(tmp_path) -> None:  # type: ignore[no-untyped-def]
 def test_acceptance_geotiff_altitudes_within_5cm(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """SPEC §7.2 : 20 points tirés au hasard, GeoTIFF exporté vs source (MNT et MNS)."""
     sc, files = _export(tmp_path)
-    rng = np.random.default_rng()
+    rng = np.random.default_rng(SEED)
     for name, src in (("mnt.tif", sc.dtm), ("mns.tif", sc.dsm)):
         with rasterio.open(files[name]) as ds:
             assert ds.crs.to_epsg() == 2154
             assert ds.dtypes[0] == "float32" and np.isnan(ds.nodata)
             assert ds.transform.a == src.res
+            assert (ds.transform.c, ds.transform.f) == (src.transform.x0, src.transform.y0)
+            assert ds.transform.e == -src.res and (ds.width, ds.height) == src.data.shape[::-1]
             assert ds.tags()["LICENSE"].startswith("Licence Ouverte")
             assert "IGN" in ds.tags()["ATTRIBUTION"]
             xs = rng.uniform(src.bbox.xmin + 1, src.bbox.xmax - 1, 20)
@@ -66,14 +71,17 @@ def test_acceptance_geotiff_altitudes_within_5cm(tmp_path) -> None:  # type: ign
 def test_acceptance_glb_mesh_altitudes_within_5cm(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """SPEC §7.2 sur le GLB relu : rayons verticaux sur 20 points aléatoires.
 
-    Zone pleine résolution : points quelconques (le maillage = triangulation exacte aux nœuds ;
-    écart max à l'interpolation bilinéaire < 5 cm sur ce relief). Hors zone proche : écart borné
-    par `max_error` (0,4 m ici), vérifié séparément.
+    ATTENTION : le critère ±5 cm est évalué AUX NŒUDS du MNS (centres de pixels), où le maillage
+    passe exactement par la valeur source dans la zone pleine résolution. ENTRE les nœuds,
+    l'interpolation triangulaire diffère de l'interpolation bilinéaire (jusqu'à ~0,30 m sur le MNS
+    réel rugueux, ~6 % des points > 5 cm) : c'est attendu et n'est pas testé à ±5 cm ; ici, sur
+    ce relief synthétique lisse, quelques points hors nœuds sont tout de même comparés (hors
+    canopée). Hors zone proche l'écart aux nœuds est borné par `max_error` (0,4 m ici).
     """
     sc, files = _export(tmp_path)
     mesh, extras = read_glb_local(files["terrain.glb"])
     fr = sc.frame
-    rng = np.random.default_rng()
+    rng = np.random.default_rng(SEED)
     ang = rng.uniform(0, 2 * np.pi, 20)
     rad = 30.0 * np.sqrt(rng.uniform(0, 1, 20))
     xs, ys = VP.x + rad * np.cos(ang), VP.y + rad * np.sin(ang)
@@ -164,3 +172,118 @@ def test_glb_embeds_jpeg_bytes_unchanged(tmp_path) -> None:  # type: ignore[no-u
     """Le JPEG q=90 est embarqué tel quel (pas de ré-encodage)."""
     _, files = _export(tmp_path)
     assert files["terrain.jpg"].read_bytes() in files["terrain.glb"].read_bytes()
+
+
+def _read_raw_glb(path):  # type: ignore[no-untyped-def]
+    """Lit POSITION et TEXCOORD_0 du GLB BRUT (sans aucune conversion de repère)."""
+    import struct
+
+    b = path.read_bytes()
+    jl = struct.unpack("<I", b[12:16])[0]
+    j = json.loads(b[20 : 20 + jl])
+    bin_start = 20 + jl + 8
+    prim = j["meshes"][0]["primitives"][0]
+
+    def acc(i):  # type: ignore[no-untyped-def]
+        a = j["accessors"][i]
+        bv = j["bufferViews"][a["bufferView"]]
+        n = {"VEC3": 3, "VEC2": 2}[a["type"]]
+        off = bin_start + bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return np.frombuffer(b, np.float32, a["count"] * n, off).reshape(-1, n)
+
+    return acc(prim["attributes"]["POSITION"]), acc(prim["attributes"]["TEXCOORD_0"]), j
+
+
+def test_raw_gltf_georeferencing_is_not_mirrored(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Sur le glTF brut : nord => z_glTF négatif, est => x positif, UV glTF origine en haut."""
+    sc, files = _export(tmp_path)
+    pos, uv, _ = _read_raw_glb(files["terrain.glb"])
+    fr = sc.frame
+    ne = np.argmax(pos[:, 0] - pos[:, 2])  # coin nord-est : x max, z_glTF min
+    assert pos[ne, 0] > 49.9 and pos[ne, 2] < -49.9
+    assert np.allclose(uv[ne], (1.0, 0.0), atol=1e-6)  # glTF : v = 0 en haut = nord
+    sw = np.argmin(pos[:, 0] - pos[:, 2])
+    assert pos[sw, 0] < -49.9 and pos[sw, 2] > 49.9 and np.allclose(uv[sw], (0.0, 1.0), atol=1e-6)
+    # altitude : y_glTF = z_L93 - origin_z, au sommet exact du relief
+    X, Y = sc.dsm.cell_centers()
+    zmax = float(np.nanmax(sc.dsm.data))
+    assert abs(pos[:, 1].max() - (zmax - fr.origin_z)) < 1e-3
+    # un point connu : x_L93 = origin + x, y_L93 = origin - z_glTF
+    i = int(np.argmax(pos[:, 1]))
+    xw, yw = fr.origin_x + pos[i, 0], fr.origin_y - pos[i, 2]
+    assert abs(float(sc.dsm.sample(xw, yw)[0]) - zmax) < 1e-3
+
+
+def test_acceptance_against_independent_reference_samples(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """§7.2 contre une référence indépendante : dalles `data/samples/*_lidar_0m5.tif` lues
+    directement par rasterio (MNT ET MNS), GeoTIFF exportés + GLB aux nœuds (zone proche)."""
+    from pathlib import Path
+
+    from vueterrain.domain import Bbox, GeoTransform, LocalFrame, Raster, TerrainScene
+
+    root = Path(__file__).resolve().parents[1] / "data" / "samples"
+    paths = {k: root / f"{k}_lidar_0m5.tif" for k in ("dtm", "dsm")}
+    if not all(p.exists() for p in paths.values()):
+        import pytest
+
+        pytest.skip("échantillons data/samples absents")
+    rasters = {}
+    for k, p in paths.items():
+        with rasterio.open(p) as ds:
+            t = ds.transform
+            rasters[k] = Raster(ds.read(1), GeoTransform(t.c, t.f, t.a))
+    dtm, dsm = rasters["dtm"], rasters["dsm"]
+    bbox = Bbox(550000.0, 6237700.0, 550200.0, 6237900.0)
+    sc = TerrainScene(bbox, dtm, dsm, LocalFrame.from_bbox(bbox, 300.0))
+    vp = Viewpoint("c", 550100.0, 6237800.0)
+    files = export_all(sc, tmp_path, [vp], near_radius=40.0, max_error=0.5)
+    rng = np.random.default_rng(SEED)
+    for name, key in (("mnt.tif", "dtm"), ("mns.tif", "dsm")):
+        with rasterio.open(paths[key]) as ref, rasterio.open(files[name]) as out:
+            xs = rng.uniform(550001, 550199, 20)
+            ys = rng.uniform(6237701, 6237899, 20)
+            a = np.array([v[0] for v in ref.sample(zip(xs, ys, strict=True))])
+            b = np.array([v[0] for v in out.sample(zip(xs, ys, strict=True))])
+        assert np.abs(a - b).max() < TOL
+    mesh, _ = read_glb_local(files["terrain.glb"])
+    X, Y = dsm.cell_centers()
+    near = np.flatnonzero(np.hypot(X - vp.x, Y - vp.y).ravel() < 38.0)
+    pick = rng.choice(near, 20, replace=False)
+    px, py = X.ravel()[pick], Y.ravel()[pick]
+    with rasterio.open(paths["dsm"]) as ref:  # référence : lecture directe du pixel source
+        want = np.array([v[0] for v in ref.sample(zip(px, py, strict=True))])
+    got = heights_at(
+        mesh.vertices, mesh.faces, np.column_stack([px - sc.frame.origin_x, py - sc.frame.origin_y])
+    )
+    assert np.abs(got + sc.frame.origin_z - want).max() < TOL
+
+
+def test_attributions_embedded_in_jpeg_and_ply(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from PIL import Image
+
+    _, files = _export(tmp_path, with_ply=True)
+    im = Image.open(files["terrain.jpg"])
+    assert "IGN" in im.info["comment"].decode()
+    assert "IGN" in str(im.getexif()[0x8298])
+    head = files["terrain.ply"].read_bytes()[:400].decode("latin-1")
+    assert "comment (c) IGN - Licence Ouverte Etalab 2.0" in head
+
+
+def test_ortho_tif_alpha_for_empty_pixels(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    sc = make_scene()
+    assert sc.ortho is not None
+    sc.ortho.data[:5, :5] = 0  # pixels vides
+    files = export_all(sc, tmp_path, near_radius=20.0)
+    with rasterio.open(files["ortho.tif"]) as ds:
+        assert ds.count == 4
+        alpha = ds.read(4)
+        assert (alpha[:5, :5] == 0).all() and alpha[5:, 5:].min() == 255
+
+
+def test_viewpoint_surface_above_eye_is_reported(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    sc = make_scene(canopy=True)
+    under_tree = Viewpoint("arbre", 550070.0, 6237730.0)  # centre de la canopée (+6 m)
+    files = export_all(sc, tmp_path, [under_tree], near_radius=20.0)
+    vp = json.loads(files["metadata.json"].read_text())["viewpoints"][0]
+    assert vp["dsm_minus_dtm_m"] > 3.0 > vp["eye_height"]
+    assert "[import_blender] ATTENTION" in files["import_blender.py"].read_text()

@@ -81,3 +81,53 @@ def test_import_mesh_fits_bbox(tmp_path, ext) -> None:  # type: ignore[no-untype
     assert np.allclose(m.bounds[1] - m.bounds[0], [1.0, 0.5, 2.0], atol=1e-5)
     top = heights_at(m.vertices, m.faces, [[o.x - sc.frame.origin_x, o.y - sc.frame.origin_y]])
     assert abs(top[0] - (o.base_z - sc.frame.origin_z + 2.0)) < 1e-4
+
+
+def _asymmetric_source() -> trimesh.Trimesh:
+    """Z haut : boîte 2×1×1 + tour 0,2×0,2 de 3 m de haut au coin (+X, +Y)."""
+    base = trimesh.creation.box(extents=(2.0, 1.0, 1.0))
+    base.apply_translation([0, 0, 0.5])
+    tower = trimesh.creation.box(extents=(0.2, 0.2, 3.0))
+    tower.apply_translation([0.9, 0.4, 1.5])
+    return trimesh.util.concatenate([base, tower])
+
+
+@pytest.mark.parametrize("ext", ["obj", "glb"])
+def test_import_keeps_handedness_and_asymmetry(tmp_path, ext) -> None:  # type: ignore[no-untyped-def]
+    """La tour doit rester au coin (+est, +nord) : vérifie le signe de la conversion Y→Z haut."""
+    src = _asymmetric_source()
+    if ext == "glb":  # glTF = Y haut : (x, y, z) -> (x, z, -y)
+        src.vertices = np.column_stack(
+            [src.vertices[:, 0], src.vertices[:, 2], -src.vertices[:, 1]]
+        )
+    path = tmp_path / f"a.{ext}"
+    src.export(path)
+    o = import_mesh_object(path, "asym", 550050.0, 6237750.0)
+    assert (o.width, o.depth, o.height) == pytest.approx((2.0, 1.0, 3.0), abs=1e-6)
+    sc = make_scene(canopy=False)
+    o = place_on_terrain(o, sc.dtm)
+    m = object_mesh(o, sc.frame)
+    top = m.vertices[np.argmax(m.vertices[:, 2])]
+    cx, cy = o.x - sc.frame.origin_x, o.y - sc.frame.origin_y
+    assert top[0] - cx > 0.5 and top[1] - cy > 0.2  # coin nord-est conservé
+    # rotation 180° : la tour passe au sud-ouest
+    m2 = object_mesh(
+        place_on_terrain(
+            import_mesh_object(path, "a2", 550050.0, 6237750.0, rotation_deg=180.0), sc.dtm
+        ),
+        sc.frame,
+    )
+    top2 = m2.vertices[np.argmax(m2.vertices[:, 2])]
+    assert top2[0] - cx < -0.5 and top2[1] - cy < -0.2
+
+
+def test_base_z_uses_dense_footprint_sampling() -> None:
+    """Un pic étroit hors des diagonales abaisse/hausse bien le min/max sur l'emprise."""
+    from vueterrain.domain import GeoTransform, Raster
+
+    z = np.full((60, 60), 100.0, np.float32)
+    z[24:31, 30:37] = 90.0  # creux de 3,5 m, décentré
+    dtm = Raster(z, GeoTransform(550000.0, 6237760.0, 0.5))
+    x, y = dtm.transform.rc_to_xy(27, 33)
+    o = make_object("abri_jardin", float(x) + 0.7, float(y) - 0.3)
+    assert ground_base_z(o, dtm, "min") == pytest.approx(90.0, abs=1e-3)

@@ -97,20 +97,30 @@ def write_obj(
     return out
 
 
-def write_ply(terrain: TexturedTerrain, path: Path) -> Path:
+def write_ply(terrain: TexturedTerrain, path: Path, comment: str = "") -> Path:
     """PLY binaire avec couleurs de sommet échantillonnées dans la texture (PLY n'a pas d'UV)."""
     mesh = terrain.trimesh.copy()
     tex = terrain.texture
     if tex is not None:
         uv = np.asarray(terrain.trimesh.visual.uv)  # type: ignore[union-attr]
         w, h = tex.image.size
-        px = np.clip((uv[:, 0] * (w - 1)).round().astype(int), 0, w - 1)
-        py = np.clip(((1.0 - uv[:, 1]) * (h - 1)).round().astype(int), 0, h - 1)
+        px = np.clip(np.floor(uv[:, 0] * w).astype(int), 0, w - 1)
+        py = np.clip(np.floor((1.0 - uv[:, 1]) * h).astype(int), 0, h - 1)
         rgb = np.asarray(tex.image.convert("RGB"))[py, px]
         mesh.visual = trimesh.visual.ColorVisuals(
             mesh, vertex_colors=np.column_stack([rgb, np.full(len(rgb), 255, np.uint8)])
         )
-    Path(path).write_bytes(bytes(mesh.export(file_type="ply")))  # type: ignore[arg-type]
+    data = bytes(mesh.export(file_type="ply"))  # type: ignore[arg-type]
+    if comment:  # lignes `comment` juste après la ligne `format` de l'en-tête
+        marker = b"format "
+        i = data.index(marker)
+        j = data.index(b"\n", i) + 1
+        ascii_comment = comment.replace("©", "(c)").replace("–", "-")  # en-tête PLY = ASCII
+        lines = "".join(f"comment {ln}\n" for ln in ascii_comment.splitlines()).encode(
+            "ascii", "replace"
+        )
+        data = data[:j] + lines + data[j:]
+    Path(path).write_bytes(data)
     return Path(path)
 
 

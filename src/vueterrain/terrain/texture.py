@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -69,6 +70,7 @@ def build_texture(
     extent: Bbox,
     max_size: int = DEFAULT_MAX_SIZE,
     quality: int = DEFAULT_JPEG_QUALITY,
+    attribution: str = "",
 ) -> TerrainTexture:
     """Découpe l'ortho sur `extent`, réduite à `max_size` px max (pas de sur-échantillonnage)."""
     if ortho.data.ndim != 3 or ortho.data.shape[2] < 3:
@@ -104,6 +106,12 @@ def build_texture(
     out_h = max(1, int(round(hpx * scale)))
     img = src.resize((out_w, out_h), Image.Resampling.LANCZOS, box=(left, top, right, bottom))
     buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=quality, optimize=True)
+    save_kw: dict[str, Any] = {"quality": quality, "optimize": True}
+    if attribution:  # attributions : commentaire JPEG (COM) + EXIF ImageDescription / Copyright
+        exif = Image.Exif()
+        exif[0x010E] = attribution
+        exif[0x8298] = attribution
+        save_kw.update(comment=attribution.encode("utf-8"), exif=exif.tobytes())
+    img.save(buf, "JPEG", **save_kw)
     data = buf.getvalue()
     return TerrainTexture(_raw_jpeg(data), ext, data, tuple(warnings))

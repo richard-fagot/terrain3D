@@ -53,6 +53,7 @@ def build_textured_terrain(
     decimate: bool = True,
     texture_max_size: int = DEFAULT_MAX_SIZE,
     jpeg_quality: int = 90,
+    attribution: str = "",
 ) -> TexturedTerrain:
     """Maillage du MNS (`surface="dsm"`, vue) ou du MNT (`"dtm"`) avec l'ortho en texture."""
     raster = scene.dsm if surface == "dsm" else scene.dtm
@@ -66,5 +67,5 @@ def build_textured_terrain(
     )
     tex = None
     if scene.ortho is not None:
-        tex = build_texture(scene.ortho, mesh.extent, texture_max_size, jpeg_quality)
+        tex = build_texture(scene.ortho, mesh.extent, texture_max_size, jpeg_quality, attribution)
     return TexturedTerrain(mesh, tex, to_trimesh(mesh, tex))

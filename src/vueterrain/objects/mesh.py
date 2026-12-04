@@ -28,16 +28,26 @@ def ground_base_z(obj: SceneObject, dtm: Raster, mode: BaseMode = "min") -> floa
         if np.isnan(z[0]):
             raise ValueError(f"Pas d'altitude MNT sous l'objet {obj.id}")
         return float(z[0])
-    fp = obj.footprint_xy(24)
-    cx, cy = fp.mean(axis=0)
-    # grille de points dans l'emprise (coordonnées barycentriques dans l'enveloppe du polygone)
-    n = 9
-    s = np.linspace(0.0, 1.0, n)
-    ring = fp
-    pts = [(cx, cy)]
-    for k in s[1:]:
-        pts.extend((cx + (px - cx) * k, cy + (py - cy) * k) for px, py in ring)
-    arr = np.array(pts)
+    # grille régulière dans l'emprise (pas <= résolution du MNT), orientée comme l'objet
+    if obj.shape is ObjectShape.CYLINDER:
+        half_w = half_d = obj.radius
+    else:
+        half_w, half_d = obj.width / 2.0, obj.depth / 2.0
+    step = dtm.res / 2.0
+    nu = int(np.ceil(2 * half_w / step)) + 1
+    nv = int(np.ceil(2 * half_d / step)) + 1
+    gu, gv = np.meshgrid(np.linspace(-half_w, half_w, nu), np.linspace(-half_d, half_d, nv))
+    uu, vv = gu.ravel(), gv.ravel()
+    if obj.shape is ObjectShape.CYLINDER:
+        inside = uu**2 + vv**2 <= obj.radius**2 + 1e-9
+        uu, vv = np.append(uu[inside], 0.0), np.append(vv[inside], 0.0)  # + centre
+    th = -math.radians(obj.rotation_deg)  # horaire -> trigonométrique
+    arr = np.column_stack(
+        [
+            obj.x + uu * math.cos(th) - vv * math.sin(th),
+            obj.y + uu * math.sin(th) + vv * math.cos(th),
+        ]
+    )
     z = dtm.sample(arr[:, 0], arr[:, 1])
     z = z[~np.isnan(z)]
     if z.size == 0:

@@ -34,6 +34,9 @@ from typing import Any
 import bpy
 from mathutils import Vector
 
+SUN_AZ = 200.0  # azimut du soleil (° horaire depuis le nord) : le ciel et la lampe concordent
+SUN_ELEV = 45.0
+
 
 def parse_args() -> argparse.Namespace:
     argv = sys.argv
@@ -90,38 +93,36 @@ def setup_world() -> None:
     bg = nt.nodes.get("Background")
     try:
         sky = nt.nodes.new("ShaderNodeTexSky")
-        try:
-            sky.sky_type = "NISHITA"
-            sky.sun_elevation = math.radians(45.0)
-            sky.sun_rotation = math.radians(180.0)
-        except (AttributeError, TypeError):
-            pass
+        for sky_type in ("NISHITA", "MULTIPLE_SCATTERING"):  # Blender 3/4 puis 5
+            try:
+                sky.sky_type = sky_type
+                break
+            except (AttributeError, TypeError):
+                continue
+        with contextlib.suppress(AttributeError, TypeError):
+            sky.sun_elevation = math.radians(SUN_ELEV)
+        with contextlib.suppress(AttributeError, TypeError):
+            sky.sun_rotation = math.radians(SUN_AZ)  # azimut horaire depuis le nord (vérifié)
         nt.links.new(sky.outputs["Color"], bg.inputs["Color"])
     except Exception:  # noqa: BLE001 - ciel de repli uni
         bg.inputs["Color"].default_value = (0.55, 0.7, 0.95, 1.0)
-    bg.inputs["Strength"].default_value = 0.2
+    bg.inputs["Strength"].default_value = 0.04
     bpy.context.scene.world = world
 
 
-def terrain_bounds() -> tuple[Vector, Vector, float]:
-    """(min, max) en coordonnées monde Blender des maillages importés + altitude min du bord."""
+def terrain_bounds() -> tuple[Vector, Vector]:
+    """(min, max) des maillages importés, en coordonnées monde Blender."""
     pts: list[Vector] = []
     for o in bpy.context.scene.objects:
         if o.type == "MESH":
             pts.extend(o.matrix_world @ v.co for v in o.data.vertices)
     lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
     hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
-    tol = 0.6
-    edge = [
-        p.z
-        for p in pts
-        if min(abs(p.x - lo.x), abs(p.x - hi.x), abs(p.y - lo.y), abs(p.y - hi.y)) < tol
-    ]
-    return lo, hi, min(edge) if edge else lo.z
+    return lo, hi
 
 
 def add_ground_plane(z: float, size: float = 40000.0) -> None:
-    """Grand plan de sol neutre sous le bord du terrain : remplace le fond sombre sous l'horizon."""
+    """Grand plan de sol neutre : remplace le fond sombre sous l'horizon."""
     me = bpy.data.meshes.new("Sol")
     h = size / 2
     me.from_pydata([(-h, -h, z), (h, -h, z), (h, h, z), (-h, h, z)], [], [(0, 1, 2, 3)])
@@ -183,10 +184,10 @@ def main() -> None:
     sun = bpy.data.objects.new("Soleil", sun_data)
     scene.collection.objects.link(sun)
     sun.rotation_mode = "QUATERNION"
-    sun.rotation_quaternion = sun_rotation(200.0, 45.0)
+    sun.rotation_quaternion = sun_rotation(SUN_AZ, SUN_ELEV)
 
-    lo, hi, edge_z = terrain_bounds()
-    add_ground_plane(edge_z - 0.05)
+    lo, hi = terrain_bounds()
+    add_ground_plane(lo.z - 0.5)  # sous le point le plus bas : une cuvette n'est jamais cachée
     vps = meta.get("viewpoints", [])
     if a.viewpoint:
         vps = [v for v in vps if v["id"] == a.viewpoint]
@@ -214,6 +215,13 @@ def main() -> None:
     for vp in vps:
         loc = (float(vp["x_local"]), float(vp["y_local"]), float(vp["eye_z_local"]))
         az = heading_for(vp, a.azimuth)
+        above = vp.get("dsm_minus_dtm_m")
+        if above is not None and above > float(vp.get("eye_height", 1.1)):
+            print(
+                f"[import_blender] ATTENTION {vp['id']} : le MNS dépasse le MNT de {above:.1f} m "
+                "au point de vue (arbre/bâti) ; l'œil est posé sur le MNT, donc la caméra est "
+                "à l'intérieur de la surface affichée. Déplacer le point de vue ou utiliser le MNT."
+            )
         persp = make_camera(f"Cam_{vp['id']}", loc, az, 0.0, pano=False)
         pano = make_camera(f"Pano_{vp['id']}", loc, 180.0, 0.0, pano=True)  # colonne 0 = nord
         print(f"[import_blender] {vp['id']} : œil local {loc}, visée {az:.0f}°")

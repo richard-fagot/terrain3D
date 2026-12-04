@@ -35,7 +35,7 @@ def test_zone_test_full_export() -> None:
     assert {"terrain.glb", "terrain.obj", "mnt.tif", "mns.tif", "ortho.tif",
             "metadata.json", "import_blender.py", "scene_objets.glb"} <= set(files)  # fmt: skip
     # §7.2 : altimétrie exportée = source à ±5 cm (GeoTIFF + GLB), 20 points aléatoires
-    rng = np.random.default_rng()
+    rng = np.random.default_rng(20260401)  # graine fixée (ADR 0008)
     X, Y = sc.dsm.cell_centers()
     pick = rng.choice(X.size, 20, replace=False)
     with rasterio.open(files["mns.tif"]) as ds:

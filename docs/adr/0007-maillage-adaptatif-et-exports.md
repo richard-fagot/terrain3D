@@ -25,8 +25,8 @@ Les intersections rayon/maillage utilisent VTK (pyvista) : `trimesh.ray` exige `
 
 ## Mesures (zone test réelle 200 × 200 m, MNS 0,5 m, point de vue au centre)
 - 320 000 triangles en grille complète -> **143 775** (45 %), 72 414 sommets.
-- Erreur verticale max vs MNS aux nœuds : **0,48 m** loin (paramètre 0,5), **0,000 m** à moins de 60 m ;
-  RMS 5 cm. Tolérance « ±5 cm » (SPEC §7.2) garantie dans la zone pleine résolution (aux nœuds)
+- Erreur verticale max vs MNS aux nœuds (contrôle exact, tous les nœuds : voir ADR 0008) :
+  **0,498 m** loin (paramètre 0,5), **0,000 m** à moins de 60 m ; RMS 4,5 cm. Tolérance « ±5 cm » (SPEC §7.2) garantie dans la zone pleine résolution (aux nœuds)
   et sur tout le GeoTIFF ; hors zone proche l'écart est borné par `max_error`.
 - Temps : ~13 s de décimation (Python/qhull, croissance ≈ linéaire en nœuds lointains), export complet 18,5 s.
 - La pose d'objets utilise le MNT : base = minimum du MNT sur l'emprise (objet jamais flottant,

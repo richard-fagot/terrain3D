@@ -19,6 +19,7 @@ VIRTUAL_ENV="$WORK/f3denv" uv pip install -q f3d
 xvfb-run -a -s "-screen 0 1280x1024x24" "$WORK/f3denv/bin/python" scripts/f3d_capture.py \
   "$EXPORT/terrain.glb" "$CAPS/f3d_terrain.png" 40
 
+cp src/vueterrain/export/blender_script.py "$EXPORT/import_blender.py"  # script à jour
 echo "== Blender (bpy, Python 3.11)"
 [ -d "$WORK/bpyenv" ] || uv venv --python 3.11 "$WORK/bpyenv" >/dev/null
 VIRTUAL_ENV="$WORK/bpyenv" uv pip install -q bpy

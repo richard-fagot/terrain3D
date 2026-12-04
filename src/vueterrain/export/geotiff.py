@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import rasterio
@@ -44,7 +45,7 @@ def write_geotiff(
         **provenance_tags(raster.provenance),
     }
     tags.update(extra_tags or {})
-    common = {
+    common: dict[str, Any] = {
         "driver": "GTiff",
         "height": data.shape[0],
         "width": data.shape[1],
@@ -64,6 +65,19 @@ def write_geotiff(
             dst.set_band_description(1, description)
     else:
         rgb = np.ascontiguousarray(data[..., :3], dtype=np.uint8)
+        # pixels vides = triplets exactement noirs ou blancs (sans donnée) : bande alpha à 0
+        empty = (rgb.max(axis=2) == 0) | (rgb.min(axis=2) == 255)
+        n_empty = int(empty.sum())
+        tags["EMPTY_PIXELS"] = str(n_empty)
+        if n_empty:
+            common["alpha"] = "yes"
+            with rasterio.open(
+                path, "w", count=4, dtype="uint8", photometric="RGB", predictor=2, **common
+            ) as dst:
+                dst.write(np.moveaxis(rgb, 2, 0), [1, 2, 3])
+                dst.write(np.where(empty, 0, 255).astype(np.uint8), 4)
+                dst.update_tags(**tags)
+            return path
         with rasterio.open(
             path, "w", count=3, dtype="uint8", photometric="RGB", predictor=2, **common
         ) as dst:

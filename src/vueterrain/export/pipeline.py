@@ -10,7 +10,12 @@ from typing import Any
 from vueterrain.domain import SceneObject, TerrainScene, Viewpoint
 from vueterrain.export.geotiff import write_geotiff
 from vueterrain.export.meshfiles import dump_json, write_glb, write_obj, write_ply
-from vueterrain.export.metadata import build_metadata, gltf_extras
+from vueterrain.export.metadata import (
+    attributions,
+    build_metadata,
+    collect_provenance,
+    gltf_extras,
+)
 from vueterrain.objects import object_mesh, place_on_terrain
 from vueterrain.terrain import build_textured_terrain, vertical_error
 
@@ -61,6 +66,7 @@ def export_all(
         decimate=decimate,
         texture_max_size=texture_max_size,
         jpeg_quality=jpeg_quality,
+        attribution=" | ".join(attributions(collect_provenance(scene))),
     )
     raster = scene.dsm
     err = vertical_error(tt.mesh, raster, vp_xy, near_radius)
@@ -100,7 +106,7 @@ def export_all(
     for p in write_obj(tt, out / "terrain.obj", header=header):
         files[p.name] = p
     if with_ply:
-        files["terrain.ply"] = write_ply(tt, out / "terrain.ply")
+        files["terrain.ply"] = write_ply(tt, out / "terrain.ply", "\n".join(meta["attributions"]))
     step("OBJ", 0.7)
 
     files["mnt.tif"] = write_geotiff(scene.dtm, out / "mnt.tif", "MNT (sol nu), NGF-IGN69")
