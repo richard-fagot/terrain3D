@@ -1,0 +1,200 @@
+"""Application Streamlit (`AppTest`) : rendu, limite de surface, génération + analyse simulées,
+sessions. Aucun réseau : `pipeline.acquire` est remplacé par une scène synthétique."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from tests.terrain_fixtures import make_scene
+from vueterrain import pipeline as pl
+from vueterrain.acquisition import AcquisitionResult
+from vueterrain.domain import Session
+
+APP = str(Path(__file__).resolve().parents[1] / "src" / "vueterrain" / "app" / "main.py")
+BBOX_100 = "550000,6237700,550100,6237800"
+
+
+class FakeAcquire:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self, bbox, viewpoints_xy=(), far_radius_m=0.0, progress=None, **kw):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        if progress:
+            for f in (0.0, 0.3, 0.6, 1.0):
+                progress("fake", f)
+        return AcquisitionResult(make_scene(100.0), ["avertissement simulé"], {}, set())
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> FakeAcquire:
+    f = FakeAcquire()
+    monkeypatch.setattr(pl, "acquire", f)
+    return f
+
+
+def new_app(tmp_path: Path) -> AppTest:
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.run()
+    at.text_input(key="out_dir").set_value(str(tmp_path / "ui")).run()
+    return at
+
+
+def apply_bbox(at: AppTest, text: str) -> None:
+    at.text_input(key="manual_bbox").set_value(text)
+    at.button(key="btn_apply_bbox").click().run()
+
+
+def texts(at: AppTest) -> str:
+    parts = [e.value for e in at.markdown] + [e.value for e in at.caption]
+    parts += [e.value for e in at.error] + [e.value for e in at.success]
+    return "\n".join(parts)
+
+
+def test_renders_with_attributions() -> None:
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    assert not at.exception
+    page = texts(at)
+    for s in ("Etalab 2.0", "OpenStreetMap", "CC-BY-SA", "Copernicus"):
+        assert s in page
+    assert at.button(key="btn_generate").disabled  # pas de zone : rien à générer
+
+
+def test_basemaps_come_from_sources_json() -> None:
+    from vueterrain.app import mapview
+
+    bms = mapview.load_basemaps()
+    assert set(bms) == {"plan_ign", "ortho_ign", "osm"}
+    plan = bms["plan_ign"].url
+    assert "GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2" in plan and "TILEMATRIXSET=PM_0_19" in plan
+    assert "ORTHOIMAGERY.ORTHOPHOTOS" in bms["ortho_ign"].url
+    assert "{z}" in plan and "{x}" in plan and "{y}" in plan
+    assert "IGN" in bms["plan_ign"].attribution and "OpenStreetMap" in bms["osm"].attribution
+
+
+def test_drawn_bbox_conversion() -> None:
+    from vueterrain.app import mapview
+
+    ring = [[1.1550, 43.2230], [1.1570, 43.2230], [1.1570, 43.2240], [1.1550, 43.2240]]
+    b = mapview.drawn_bbox([{"geometry": {"type": "Polygon", "coordinates": [ring]}}])
+    assert b is not None and 100 < b.width < 200 and 100 < b.height < 200
+    assert mapview.drawn_bbox([{"geometry": {"type": "Point", "coordinates": [1, 2]}}]) is None
+    assert mapview.drawn_bbox(None) is None
+
+
+def test_refuses_too_large_bbox(fake: FakeAcquire, tmp_path: Path) -> None:
+    at = new_app(tmp_path)
+    apply_bbox(at, "550000,6237700,551000,6238700")
+    assert any("limite" in e.value and "mémoire" in e.value for e in at.error)
+    assert at.button(key="btn_generate").disabled
+    assert fake.calls == 0
+    # limite réglable
+    at.number_input(key="max_side").set_value(1200).run()
+    assert not at.button(key="btn_generate").disabled
+    assert not any("limite" in e.value for e in at.error)
+
+
+def test_test_zone_button(tmp_path: Path) -> None:
+    at = new_app(tmp_path)
+    at.button(key="btn_test_zone").click().run()
+    b = at.session_state["session"].bbox
+    assert (b.xmin, b.ymin, b.xmax, b.ymax) == (550000.0, 6237700.0, 550200.0, 6237900.0)
+    assert not at.button(key="btn_generate").disabled
+
+
+def test_generate_then_analyze_and_sessions(fake: FakeAcquire, tmp_path: Path) -> None:
+    at = new_app(tmp_path)
+    apply_bbox(at, BBOX_100)
+    # point de vue posé par coordonnées (équivalent du clic carte)
+    at.radio(key="mode").set_value("Point de vue").run()
+    at.number_input(key="vp_x").set_value(550050.0)
+    at.number_input(key="vp_y").set_value(6237750.0)
+    at.button(key="btn_add_vp").click().run()
+    s: Session = at.session_state["session"]
+    assert len(s.viewpoints) == 1 and s.viewpoints[0].sectors[0].az_start == 150.0
+    # objet
+    at.radio(key="mode").set_value("Objet").run()
+    at.number_input(key="obj_x").set_value(550050.0)
+    at.number_input(key="obj_y").set_value(6237722.0)
+    at.button(key="btn_add_obj").click().run()
+    assert len(at.session_state["session"].objects) == 1
+
+    # génération : 1 clic
+    at.button(key="btn_generate").click().run()
+    assert not at.exception and not at.error
+    gen = at.session_state["gen"]
+    assert gen is not None and (Path(gen.out_dir) / "terrain.glb").is_file()
+    assert fake.calls == 1
+    labels = [b.label for b in at.get("download_button")]
+    assert "Télécharger GLB" in labels
+    # re-clic : pas de recalcul (cache par empreinte)
+    at.button(key="btn_generate").click().run()
+    assert fake.calls == 1 and any("réutilisé" in i.value for i in at.info)
+
+    # analyse avec heatmap
+    at.selectbox(key="heatmap_obj").set_value("abri_jardin")
+    at.button(key="btn_analyze").click().run()
+    assert not at.exception and not at.error
+    ana = at.session_state["ana"]
+    assert ana is not None and ana.heatmap is not None and ana.metrics
+    assert fake.calls == 1  # la scène reste en mémoire
+    assert len(at.dataframe) >= 1
+    assert "Télécharger rapport.html" in [b.label for b in at.get("download_button")]
+    key = at.session_state["ana_key"]
+    at.button(key="btn_analyze").click().run()
+    assert at.session_state["ana_key"] == key and any("à jour" in i.value for i in at.info)
+
+    # sessions : enregistrement puis rechargement
+    at.button[
+        [b.label for b in at.button].index("Enregistrer dans le dossier de sortie")
+    ].click().run()
+    saved = Path(gen.out_dir) / "session.json"
+    assert saved.is_file()
+    d = json.loads(saved.read_text())
+    assert d["viewpoints"][0]["id"] == "pv1" and d["objects"][0]["id"] == "abri_jardin"
+    at.button(key="btn_clear").click().run()
+    assert at.session_state["session"].viewpoints == []
+    at.text_input(key="session_path").set_value(str(saved))
+    at.button(key="btn_load_session").click().run()
+    s2: Session = at.session_state["session"]
+    assert [v.id for v in s2.viewpoints] == ["pv1"] and [o.id for o in s2.objects] == [
+        "abri_jardin"
+    ]
+    assert s2.bbox is not None and s2.bbox.width == 100.0
+    assert at.session_state["ana"] is None  # résultats invalidés au chargement
+
+
+def test_load_missing_session_reports_error(tmp_path: Path) -> None:
+    at = new_app(tmp_path)
+    at.text_input(key="session_path").set_value(str(tmp_path / "nope.json"))
+    at.button(key="btn_load_session").click().run()
+    assert any("introuvable" in e.value for e in at.error)
+
+
+def test_outside_zone_is_rejected(tmp_path: Path) -> None:
+    at = new_app(tmp_path)
+    apply_bbox(at, BBOX_100)
+    at.radio(key="mode").set_value("Point de vue").run()
+    at.number_input(key="vp_x").set_value(551000.0)
+    at.button(key="btn_add_vp").click().run()
+    assert at.session_state["session"].viewpoints == []
+    assert any("hors de la zone" in w.value for w in at.warning)
+
+
+def test_generation_error_is_reported(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from vueterrain.acquisition import NetworkUnavailableError
+
+    def boom(*a, **k):  # type: ignore[no-untyped-def]
+        raise NetworkUnavailableError("réseau absent")
+
+    monkeypatch.setattr(pl, "acquire", boom)
+    at = new_app(tmp_path)
+    apply_bbox(at, BBOX_100)
+    at.button(key="btn_generate").click().run()
+    assert not at.exception
+    assert any("réseau absent" in e.value for e in at.error)
+    assert at.session_state["gen"] is None

@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "bbox": {
+    "xmin": 550000.0,
+    "ymin": 6237700.0,
+    "xmax": 550200.0,
+    "ymax": 6237900.0,
+    "crs": "EPSG:2154"
+  },
+  "viewpoints": [
+    {
+      "id": "terrasse",
+      "x": 550100.0,
+      "y": 6237800.0,
+      "eye_height": 1.1,
+      "weight": 1.0,
+      "label": "terrasse (œil 1,10 m)",
+      "sectors": [
+        {
+          "az_start": 150.0,
+          "az_end": 240.0,
+          "falloff_deg": 30.0,
+          "label": ""
+        }
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "id": "abri",
+      "shape": "box",
+      "x": 550092.2,
+      "y": 6237771.0,
+      "height": 2.3,
+      "width": 3.0,
+      "depth": 2.0,
+      "radius": 0.0,
+      "rotation_deg": 195.0,
+      "color": "#B5651D",
+      "mesh_path": null,
+      "name": "Abri de jardin 3×2×2,3 m"
+    }
+  ],
+  "output_dir": "out/zone_test_run"
+}
