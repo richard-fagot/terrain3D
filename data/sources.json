@@ -146,6 +146,8 @@
         "mask_below": -1000.0,
         "valid_min_m": -10.0,
         "dilate_px": 1,
+        "coarse_valid_min_m": 0.0,
+        "coarse_note": "requête non native (horizon) : des pixels mixtes persistent entre valid_min_m et 0 (mesure: nodata_probe.coarse.n_between_valid_min_and_0_after_rule) ; masquer aussi < 0, erreur résiduelle possible sur les pixels de bord ; préférer la grille native",
         "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
         "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée"
       },
@@ -220,6 +222,8 @@
         "mask_below": -1000.0,
         "valid_min_m": -10.0,
         "dilate_px": 1,
+        "coarse_valid_min_m": 0.0,
+        "coarse_note": "requête non native (horizon) : des pixels mixtes persistent entre valid_min_m et 0 (mesure: nodata_probe.coarse.n_between_valid_min_and_0_after_rule) ; masquer aussi < 0, erreur résiduelle possible sur les pixels de bord ; préférer la grille native",
         "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
         "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée"
       },
@@ -294,6 +298,8 @@
         "mask_below": -1000.0,
         "valid_min_m": -10.0,
         "dilate_px": 1,
+        "coarse_valid_min_m": 0.0,
+        "coarse_note": "requête non native (horizon) : des pixels mixtes persistent entre valid_min_m et 0 (mesure: nodata_probe.coarse.n_between_valid_min_and_0_after_rule) ; masquer aussi < 0, erreur résiduelle possible sur les pixels de bord ; préférer la grille native",
         "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
         "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée",
         "sea_values": [
@@ -366,6 +372,8 @@
         "mask_below": -1000.0,
         "valid_min_m": -10.0,
         "dilate_px": 1,
+        "coarse_valid_min_m": 0.0,
+        "coarse_note": "requête non native (horizon) : des pixels mixtes persistent entre valid_min_m et 0 (mesure: nodata_probe.coarse.n_between_valid_min_and_0_after_rule) ; masquer aussi < 0, erreur résiduelle possible sur les pixels de bord ; préférer la grille native",
         "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
         "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée",
         "sea_values": [
@@ -410,7 +418,7 @@
           }
         ]
       },
-      "notes": "Même couche que dtm_fallback. En requête grossière (25 m) le WMS interpole à travers le nodata côtier : appliquer nodata_rule (non exacte). BIL sans géoréférencement : transform = rasterio.transform.from_bounds(*bbox, w, h). GeoTIFF serveur : WKT GEOGCS['unknown'], to_epsg()=None -> forcer crs_override."
+      "notes": "Idem dtm_fallback. Requête grossière (25 m) : le WMS interpole à travers le nodata côtier : appliquer nodata_rule (non exacte). BIL sans géoréférencement : transform = rasterio.transform.from_bounds(*bbox, w, h). GeoTIFF serveur : WKT GEOGCS['unknown'], to_epsg()=None -> forcer crs_override."
     },
     "ortho": {
       "service": "WMS-R 1.3.0",
@@ -457,7 +465,7 @@
       "format": "image/jpeg",
       "alt_format": "image/png",
       "native_resolution_m": 0.2,
-      "native_resolution_source": "titre WMS « Photographies aériennes » + constat visuel",
+      "native_resolution_source": "titre WMS « Photographies aériennes » + constat",
       "requested_resolution_m": 0.2,
       "nodata": null,
       "byte_order": null,
@@ -1030,7 +1038,7 @@
     },
     "wms_limits": {
       "width_5010": "ok",
-      "width_5011": "erreur: :xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://www.opengis.net/ogc http://schemas.opengis.n"
+      "width_5011": "erreur: GetMap ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES: 400 WIDTH query parameter exceed the limit (5010)"
     },
     "wms_declared_max": {
       "MaxWidth": "5010",

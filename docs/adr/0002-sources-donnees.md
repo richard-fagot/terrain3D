@@ -1,50 +1,97 @@
 # ADR 0002 — Sources de données
 
-Statut : accepté (découverte du 2026-12-04, rejouable : `uv run python scripts/scout_sources.py`).
+Statut : accepté. Découverte du 2026-12-04, rejouable : `uv run python scripts/scout_sources.py`.
+Les chiffres ci-dessous viennent de `data/sources.json` (section `findings`), produit par le script,
+sauf mention « constat manuel ».
 
 ## Contexte
 Il faut de l'altimétrie flottante haute précision, une ortho 20 cm, un relief lointain et un repli,
-100 % gratuit et sans clé. Les noms de couches ne sont pas codés en dur : ils sont lus dans
-`data/sources.json`, produit par la découverte GetCapabilities.
+100 % gratuit et sans clé. Les noms de couches ne sont jamais codés en dur : ils sont lus dans
+`data/sources.json` (recherche par mots-clés + critère de choix, consignés par besoin). Le typename
+de l'index LiDAR HD et celui de la « qualité RGE ALTI » sont eux aussi découverts dans le
+GetCapabilities WFS.
 
 ## Options examinées
-- **Dalles LiDAR HD en téléchargement direct** : il n'existe pas de fichiers statiques. L'index WFS
-  `IGNF_LIDAR-HD_METADONNEE:metadata` (data.geopf.fr/wfs/ows) donne les dalles 1 km et, pour chacune,
-  une URL `url_mnt`/`url_mns` qui est un simple GetMap WMS-R GeoTIFF 2000×2000 (0,5 m). Donc même
-  service que le WMS-R : on garde le WMS-R pour toute emprise ; l'index sert à détecter la couverture
-  (0 entité = pas de LiDAR HD).
-- **WMTS** pour l'ortho : max ~0,3 m/px (PM_0_19), tuiles 256 px à assembler ; WMS-R donne 0,2 m
-  directement. WMTS gardé uniquement pour le fond de carte.
-- **MNT/MNS** : WMS-R `image/x-bil;bits=32` (octets bruts, pas d'en-tête) ou `image/geotiff` float32 ;
-  les deux sont identiques valeur pour valeur.
+- **Dalles LiDAR HD « téléchargement direct »** : pas de fichiers statiques. L'index WFS
+  (`IGNF_LIDAR-HD_METADONNEE:metadata`) donne les dalles 1 km ; `url_mnt`/`url_mns` sont de simples
+  GetMap WMS-R GeoTIFF 2000×2000 (0,5 m). Même service que le WMS-R : on garde le WMS-R pour toute
+  emprise et l'index sert à détecter la couverture (0 entité = pas de LiDAR HD).
+- **Couche `IGNF_LIDAR-HD_MNT_ELEVATION.MIXED.WGS84G`** : écartée. Sur la zone de secours (sans
+  LiDAR HD) elle renvoie des altitudes valides (14–22 m) : elle comble les trous avec une autre
+  source, donc masque l'absence de LiDAR.
+- **WMTS** pour l'ortho : `PM_0_19`, ≈ 0,30 m/px au zoom max (mesuré dans le GetCapabilities) ; le
+  WMS-R donne 0,2 m. WMTS gardé pour le fond de carte uniquement.
+- **MNT/MNS** : `image/x-bil;bits=32` (octets bruts, sans en-tête) ou `image/geotiff` float32 ;
+  identiques valeur pour valeur (vérifié).
 
 ## Décision
 | Besoin | Source |
 |---|---|
-| `dtm_near` | WMS-R `IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93`, BIL float32, 0,5 m |
+| `dtm_near` | WMS-R `IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93`, BIL, 0,5 m |
 | `dsm_near` | WMS-R `IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93`, idem |
-| `dtm_fallback` / `far_dem` | WMS-R `ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES` (RGE ALTI, 1 m si dispo, sinon 5 m) |
-| `ortho` | WMS-R `ORTHOIMAGERY.ORTHOPHOTOS` JPEG, 20 cm (`HR.ORTHOIMAGERY.ORTHOPHOTOS` = alias identique) |
-| `ortho_fallback` | WMS-R `ORTHOIMAGERY.ORTHOPHOTOS.ORTHO-EXPRESS.<année la plus récente>` (couverture variable selon millésime) |
-| `far_dem_fallback` | Copernicus GLO-30, COG sur S3 public, lecture partielle GDAL `/vsicurl/` |
+| `dtm_fallback`, `far_dem` | WMS-R `ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES` (RGE ALTI : 1 m, 5 m ou 25 m selon la zone) |
+| `ortho` | WMS-R `ORTHOIMAGERY.ORTHOPHOTOS`, JPEG, 20 cm |
+| `ortho_fallback` | WMS-R Express, millésime le plus récent **couvrant la bbox** (contrôle non-vide) |
+| `far_dem_fallback` | Copernicus GLO-30, COG S3 public, lecture partielle GDAL `/vsicurl/` |
 | `panoramax` | STAC `https://api.panoramax.xyz/api/search?bbox=` (optionnel) |
-| `basemap` | WMTS `GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2` (PM, png) ; repli tuiles OSM |
+| `basemap` | WMTS `GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2` (PM, png) ; repli OSM |
 
-Zone de secours (sans LiDAR HD, avec RGE ALTI) : L93 `704200, 7059200, 704400, 7059400` (Lille).
-Vérifiée : index WFS vide dans bbox+500 m ; couches LiDAR renvoient 100 % `-9999` ; RGE ALTI valide
-(14–22 m).
+Le millésime Express le plus récent (`RVB-EXPRESS.2026`) est trouvé par le motif mais **rejeté** :
+0 % de pixels non vides sur la bbox test ; `ORTHO-EXPRESS.2025` (100 %) est retenu.
 
-## Conséquences / pièges
-- **Nodata** : LiDAR HD = `-9999` ; RGE ALTI = `-99999` (BIL et GeoTIFF, y compris en mer). Convertir en NaN
-  à la lecture. Les couches LiDAR ne retombent PAS sur RGE ALTI hors couverture : le repli est à
-  déclencher par le client (index WFS ou fraction nodata).
-- **Endianness BIL** : little-endian (`<f4`), vérifié contre GeoTIFF ; pas de réponse « grille » : tout
-  contenu `text/xml` est une exception de service.
-- **Limites** : 5010 px par côté max (5011 = erreur) ; viser ≤ 2048 px (4096² BIL ≈ 64 Mo, 24 s).
-  Le serveur rééchantillonne : demander des pixels carrés au pas natif ; les nœuds LiDAR HD sont sur
-  coordonnées entières (BBOX des dalles IGN décalée de +0,25 m).
-- **Copernicus** : DSM (surface), pas sol nu ; altitudes EGM2008 (écart ≈ NGF-IGN69 < ~1 m), EPSG:4326, nodata absent.
-- **Panoramax** : aucune photo à < 2 km du point test ; première 360° à ~5,3 km. Les assets d'image
-  sont hébergés sur `panoramax.openstreetmap.fr`, hôte hors liste autorisée (injoignable depuis ce
-  sandbox) : à arbitrer par l'orchestrateur (autoriser l'hôte ou ne servir que les métadonnées).
-- LiDAR vs RGE ALTI sur la zone test : biais +0,27 m, RMSE 0,41 m, max 0,9 m (cohérents).
+Zone de secours (sans LiDAR HD, avec RGE ALTI) : L93 `704200, 7059200, 704400, 7059400` (Lille) ;
+vérifiée à chaque exécution (index WFS vide dans bbox + 500 m, LiDAR 100 % nodata, RGE ALTI valide).
+
+## Règles de lecture (obligatoires pour acquisition)
+### Nodata — le WMS interpole à travers le nodata
+- Valeurs : LiDAR HD `-9999`, RGE ALTI `-99999` (BIL et GeoTIFF). En mer RGE ALTI renvoie **`0.0` ou
+  `-99999`** : les deux existent (observé près de Marseille). Ne pas traiter 0 comme nodata.
+- Sur une requête **non native** (pixel plus grossier que la source), le serveur interpole
+  entre nodata et valeurs réelles : sur un bord de couverture LiDAR à 100 m/px, 1758 pixels valent
+  entre -9999 et -1000 (ex. -9997,46), 453 entre -1000 et -10, et 6138 pixels « mixtes » restent
+  entre -10 et 0 ; RGE ALTI à 25 m : 840 / 36 / 11596 (jusqu'à -97947 et des valeurs « valides »
+  vers -95 m).
+- Sur la **grille native alignée** (voir ci-dessous) : 0 valeur intermédiaire (mesuré sur les mêmes
+  bords). Donc : toujours requêter à la grille native pour le sol proche.
+- Règle lisible par code (`nodata_rule` dans `sources.json`) :
+  `nan = (a < mask_below) | (a < valid_min_m)`, avec `mask_below = -1000`, `valid_min_m = -10`,
+  puis dilatation 3×3 de `dilate_px = 1`. Pour les requêtes grossières (horizon), masquer aussi
+  `< coarse_valid_min_m = 0` ; une erreur résiduelle reste possible sur les pixels de bord.
+
+### Grille native alignée
+Les dalles IGN ont leurs centres de pixel sur les multiples de la résolution (BBOX décalée de
+-res/2 en X, +res/2 en Y). Formule : `minx = round(x/res)*res − res/2`, `maxy = round(y/res)*res + res/2`,
+`maxx = minx + w·res`, `miny = maxy − h·res` (`aligned_grid()` du script).
+Vérifié contre une dalle officielle `url_mnt` : écart max 0 m (aligné) contre 1,35 m (bbox
+nominale) pour le MNT ; le MNS est indifférent (0 dans les deux cas). Pour RGE ALTI l'alignement
+n'est pas démontrable (énergie haute fréquence identique aux 4 décalages) : même formule appliquée.
+
+### Géoréférencement
+Le BIL n'a pas de géoréférencement : `transform = from_bounds(*bbox, w, h)`. Les GeoTIFF serveur ont
+un WKT `GEOGCS["unknown"…]` (`to_epsg() = None`) : forcer `crs_override = "EPSG:2154"`.
+Endianness BIL : little-endian.
+
+### Résolution effective de RGE ALTI
+Lisible localement via le WFS `ELEVATIONGRIDCOVERAGE.HIGHRES.QUALITY:source_fra` (champs
+`resolution`, `origine`, `precision`) : 1 m sur les zones test et de secours, 25 m / 5 m / 1 m dans
+l'emprise de 50 km. Le WMS ne l'indique pas.
+
+### Limites
+5010 px par côté (annoncé dans le GetCapabilities ; 5010 accepté, 5011 refusé : mesuré). Viser
+≤ 2048 px. 4096² en BIL ≈ 64 Mo, ~24 s (constat manuel du 2026-12-04).
+
+### Copernicus GLO-30
+Nom de dalle : `floor(lat)` et `floor(lon)` signés, puis valeur absolue (lon −1,5 → `W002`, vérifié
+par HEAD 200). Pas de dalle en mer. Registration `AREA_OR_POINT=Point` (valeur au nœud : demi-pixel).
+DSM (surface), altitudes EGM2008 (écart à NGF-IGN69 ≲ 1 m, constat manuel). Licence :
+https://spacedata.copernicus.eu/en/web/guest/collections/copernicus-digital-elevation-model/#Licencing
+
+## Conséquences
+- Les couches LiDAR ne retombent pas sur RGE ALTI hors couverture : le client détecte le trou
+  (index WFS, ou 100 % nodata après `nodata_rule`) et bascule lui-même.
+- LiDAR vs RGE ALTI (zone test, 20 points) : biais +0,27 m, RMSE 0,41 m.
+- Ortho : alias `HR.ORTHOIMAGERY.ORTHOPHOTOS` identique (hash) ; PNG ≈ 14,5× plus lourd que JPEG.
+- Panoramax : aucune photo à < 2 km du point test ; première 360° à ≈ 5,25 km (CC-BY-SA-4.0, assets
+  sur `panoramax.openstreetmap.fr`, `sd` = 2048×1024 téléchargé en échantillon).
+- Échantillons dans `data/samples/` (manifest.json : bbox, couche, taille) ; seul
+  `far_rgealti_50km_2000px.tif` (10 Mo) est ignoré par git.

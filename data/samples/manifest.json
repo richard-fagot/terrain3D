@@ -1,0 +1,185 @@
+{
+  "dtm_lidar_0m5.bil": {
+    "layer": "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
+    "bbox_l93": [
+      549999.75,
+      6237700.25,
+      550199.75,
+      6237900.25
+    ],
+    "size_px": [
+      400,
+      400
+    ],
+    "crs": "EPSG:2154",
+    "byte_order": "little",
+    "dtype": "float32"
+  },
+  "dtm_lidar_0m5.tif": {
+    "layer": "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
+    "bbox_l93": [
+      549999.75,
+      6237700.25,
+      550199.75,
+      6237900.25
+    ],
+    "size_px": [
+      400,
+      400
+    ],
+    "crs_override": "EPSG:2154",
+    "dtype": "float32"
+  },
+  "dsm_lidar_0m5.bil": {
+    "layer": "IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
+    "bbox_l93": [
+      549999.75,
+      6237700.25,
+      550199.75,
+      6237900.25
+    ],
+    "size_px": [
+      400,
+      400
+    ],
+    "crs": "EPSG:2154",
+    "byte_order": "little",
+    "dtype": "float32"
+  },
+  "dsm_lidar_0m5.tif": {
+    "layer": "IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
+    "bbox_l93": [
+      549999.75,
+      6237700.25,
+      550199.75,
+      6237900.25
+    ],
+    "size_px": [
+      400,
+      400
+    ],
+    "crs_override": "EPSG:2154",
+    "dtype": "float32"
+  },
+  "dtm_rgealti_1m.bil": {
+    "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+    "bbox_l93": [
+      549999.5,
+      6237700.5,
+      550199.5,
+      6237900.5
+    ],
+    "size_px": [
+      200,
+      200
+    ],
+    "crs": "EPSG:2154",
+    "byte_order": "little",
+    "dtype": "float32"
+  },
+  "dtm_rgealti_1m.tif": {
+    "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+    "bbox_l93": [
+      549999.5,
+      6237700.5,
+      550199.5,
+      6237900.5
+    ],
+    "size_px": [
+      200,
+      200
+    ],
+    "crs_override": "EPSG:2154",
+    "dtype": "float32"
+  },
+  "fallback_rgealti_1m.bil": {
+    "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+    "bbox_l93": [
+      704199.5,
+      7059200.5,
+      704399.5,
+      7059400.5
+    ],
+    "size_px": [
+      200,
+      200
+    ],
+    "crs": "EPSG:2154",
+    "byte_order": "little",
+    "dtype": "float32"
+  },
+  "fallback_rgealti_1m.tif": {
+    "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+    "bbox_l93": [
+      704199.5,
+      7059200.5,
+      704399.5,
+      7059400.5
+    ],
+    "size_px": [
+      200,
+      200
+    ],
+    "crs_override": "EPSG:2154",
+    "dtype": "float32"
+  },
+  "ortho_20cm.jpg": {
+    "layer": "ORTHOIMAGERY.ORTHOPHOTOS",
+    "bbox_l93": [
+      550000.0,
+      6237700.0,
+      550200.0,
+      6237900.0
+    ],
+    "size_px": [
+      1000,
+      1000
+    ],
+    "crs": "EPSG:2154"
+  },
+  "ortho_express_20cm.jpg": {
+    "layer": "ORTHOIMAGERY.ORTHOPHOTOS.ORTHO-EXPRESS.2025",
+    "bbox_l93": [
+      550000.0,
+      6237700.0,
+      550200.0,
+      6237900.0
+    ],
+    "size_px": [
+      1000,
+      1000
+    ]
+  },
+  "basemap_planignv2_z17.png": {
+    "layer": "GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2",
+    "tilematrixset": "PM",
+    "z": 17,
+    "x": 65956,
+    "y": 48050
+  },
+  "far_rgealti_50km_2000px.tif": {
+    "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+    "bbox_l93": [
+      525114.3,
+      6212783.3,
+      575114.3,
+      6262783.3
+    ],
+    "size_px": [
+      2000,
+      2000
+    ]
+  },
+  "copernicus_glo30_200px.tif": {
+    "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N43_00_E001_00_DEM/Copernicus_DSM_COG_10_N43_00_E001_00_DEM.tif",
+    "size_px": [
+      200,
+      200
+    ],
+    "crs": "EPSG:4326"
+  },
+  "panoramax_360_sd.jpg": {
+    "item": "300b0449-680b-4685-8cf1-efb47f9e7ef5",
+    "url": "https://panoramax.openstreetmap.fr/derivates/30/0b/04/49/680b-4685-8cf1-efb47f9e7ef5/sd.jpg"
+  }
+}

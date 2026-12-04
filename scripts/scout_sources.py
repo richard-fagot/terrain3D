@@ -250,7 +250,9 @@ def getmap(
         FORMAT=fmt,
     )
     if r.status_code != 200 or "xml" in r.headers.get("content-type", ""):
-        raise RuntimeError(f"GetMap {layer}: {r.status_code} {r.text[:200]}")
+        m = re.search(r"<ServiceException[^>]*>(.*?)</ServiceException>", r.text, re.S)
+        msg = re.sub(r"\s+", " ", m.group(1)).strip() if m else r.text[:200]
+        raise RuntimeError(f"GetMap {layer}: {r.status_code} {msg}")
     return r.content
 
 
