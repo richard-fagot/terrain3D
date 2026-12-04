@@ -228,3 +228,35 @@ def test_lille_far_relief_copernicus_cached_offline(net):  # type: ignore[no-unt
     assert np.array_equal(second.scene.far_dem.data, far.data, equal_nan=True)  # type: ignore[union-attr]
     assert np.array_equal(second.scene.dtm.data, first.scene.dtm.data, equal_nan=True)
     print(f"[Lille far] rejeu hors ligne {t2:.2f} s")
+
+
+def test_mid_ring_test_zone_cold_then_offline(tmp_path):  # type: ignore[no-untyped-def]
+    """Anneau intermédiaire de 2 km (MNS LiDAR 1 m -> 5 m par maximum) : temps et volume."""
+    cache = DiskCache(tmp_path)
+    client = HttpClient()
+    p = GeoplateformeElevationProvider(client=client, cache=cache)
+    ring = TEST_BBOX.buffer(2000.0)
+    t0 = time.perf_counter()
+    mid = p.get_mid_dem(ring, 5.0, "dsm")
+    cold = time.perf_counter() - t0
+    mb = cache.size_bytes() / 1e6
+    assert mid.res == 5.0 and mid.nodata_fraction() == 0.0
+    assert mid.bbox.xmin <= ring.xmin and mid.bbox.ymax >= ring.ymax
+    # la canopée n'est pas lissée : le maximum de l'échantillon proche est conservé (±3 m)
+    nat = p.get_elevation(TEST_BBOX, 0.5, SurfaceKind.DSM)
+    win = mid.window(TEST_BBOX)
+    assert float(np.nanmax(win.data)) >= float(np.nanmax(nat.data)) - 3.0
+
+    def refuse(req: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"requête interdite : {req.url}")
+
+    offline = HttpClient(transport=httpx.MockTransport(refuse))
+    t0 = time.perf_counter()
+    mid2 = GeoplateformeElevationProvider(client=offline, cache=cache).get_mid_dem(ring, 5.0, "dsm")
+    hot = time.perf_counter() - t0
+    assert offline.request_count == 0 and np.array_equal(mid2.data, mid.data, equal_nan=True)
+    notes = " ".join(n for pv in mid.provenance for n in pv.notes)
+    print(
+        f"\n[anneau 2 km] {mid.shape} px, à froid {cold:.1f} s, cache {mb:.1f} Mo ; "
+        f"à chaud {hot:.2f} s ; {notes[-120:]}"
+    )

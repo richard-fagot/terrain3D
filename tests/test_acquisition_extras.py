@@ -263,7 +263,7 @@ def test_copernicus_fallback_is_cached_offline_replay_identical(tmp_path):
     server = FakeGeoplateforme()
     server.rge_hole = lambda X, Y: X > 550200
     server, client, cache = make_env(tmp_path, server)
-    kw = dict(far_radius_m=500.0, far_resolution=25.0, with_ortho=False)
+    kw = dict(far_radius_m=500.0, mid_radius_m=0, far_resolution=25.0, with_ortho=False)
     first = acquire(BBOX_NEAR, sources=server.sources, client=client, cache=cache, **kw)  # type: ignore[arg-type]
     far1 = first.scene.far_dem
     assert far1 is not None and len(far1.provenance) == 2  # RGE ALTI + Copernicus
@@ -323,6 +323,7 @@ def test_gdal_error_becomes_acquisition_error_and_scene_survives(tmp_path):
         res = acquire(
             BBOX_NEAR,
             far_radius_m=500.0,
+            mid_radius_m=0,
             far_resolution=25.0,
             with_ortho=False,
             sources=server.sources,
@@ -353,7 +354,7 @@ def test_panoramax_redirect_out_of_whitelist_skips_to_next_candidate(tmp_path):
         550114.3, 6237783.3, 2000.0, client=client, cache=DiskCache(tmp_path), warnings=warnings
     )
     assert r is not None and r.id == "b"
-    assert any("a ignorée" in w and "non autorisé" in w for w in warnings)
+    assert len(warnings) == 1 and "1 photo(s) 360° écartée(s)" in warnings[0]
     assert "ovh.example.net" not in client.hosts_contacted()
 
 
@@ -374,3 +375,59 @@ def test_panoramax_garbage_search_not_cached(tmp_path):
     with pytest.raises(AcquisitionError):
         find_nearest_360(550114.3, 6237783.3, 500.0, client=client, cache=cache)
     assert cache.size_bytes() == 0
+
+
+def test_panoramax_all_assets_refused_is_bounded_cached_and_offline_replay_fast(tmp_path):
+    """Régression Lille : 30 candidats, tous redirigés hors liste blanche."""
+    import time
+
+    feats = [feature(f"p{i}", 100 + 10 * i, 0) for i in range(30)]
+    assets = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/search"):
+            return httpx.Response(200, json={"features": feats})
+        assets.append(req.url)
+        return httpx.Response(302, headers={"location": "https://ovh.example.net/x.jpg"})
+
+    client = HttpClient(transport=httpx.MockTransport(handler), sleep=lambda s: None, max_rps=0)
+    cache = DiskCache(tmp_path)
+    warnings: list[str] = []
+    r = find_nearest_360(
+        550114.3, 6237783.3, 2000.0, client=client, cache=cache, warnings=warnings, max_candidates=5
+    )
+    assert r is None and len(assets) == 5  # au plus N candidats (par API)
+    assert client.request_count <= 2 + 5 * 2  # 2 recherches + 5 assets, bornés
+    assert len(warnings) == 1  # une seule ligne résumée
+    # 2e lancement hors ligne : transport en panne, 0 tentative, rapide
+    calls = []
+
+    def down(req: httpx.Request) -> httpx.Response:
+        calls.append(req)
+        raise httpx.ConnectError("réseau absent")
+
+    offline = HttpClient(transport=httpx.MockTransport(down), max_retries=4)
+    t0 = time.perf_counter()
+    w2: list[str] = []
+    r2 = find_nearest_360(
+        550114.3, 6237783.3, 2000.0, client=offline, cache=cache, warnings=w2, max_candidates=5
+    )
+    assert r2 is None and not calls and offline.request_count == 0
+    assert time.perf_counter() - t0 < 2.0 and len(w2) == 1
+
+
+def test_panoramax_network_down_stops_at_first_transport_error(tmp_path):
+    from vueterrain.acquisition import NetworkUnavailableError
+
+    calls = []
+
+    def down(req: httpx.Request) -> httpx.Response:
+        calls.append(req)
+        raise httpx.ConnectError("réseau absent")
+
+    client = HttpClient(
+        transport=httpx.MockTransport(down), sleep=lambda s: None, max_rps=0, max_retries=2
+    )
+    with pytest.raises(NetworkUnavailableError):
+        find_nearest_360(550114.3, 6237783.3, 2000.0, client=client, cache=DiskCache(tmp_path))
+    assert len(calls) == 3  # une seule requête (3 tentatives), pas de 2e API

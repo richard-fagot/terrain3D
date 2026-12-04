@@ -127,3 +127,29 @@ def resample_bilinear(
 
 def place(dest: NDArray[np.generic], tile: Tile, data: NDArray[np.generic]) -> None:
     dest[tile.row0 : tile.row0 + tile.rows, tile.col0 : tile.col0 + tile.cols] = data
+
+
+def subdivide(grid: Grid, f: int) -> Grid:
+    """Grille `f` fois plus fine, dont chaque bloc f×f recouvre exactement un pixel de `grid`."""
+    if f < 1:
+        raise ValueError("facteur < 1")
+    if f == 1:
+        return grid
+    if grid.offset == 0.5 and f % 2 == 1:
+        ix0, iy1, off = grid.ix0 * f + (f - 1) // 2, grid.iy1 * f + (f - 1) // 2, 0.5
+    elif grid.offset == 0.5:
+        ix0, iy1, off = grid.ix0 * f + f // 2, grid.iy1 * f + f // 2, 0.0
+    else:
+        ix0, iy1, off = grid.ix0 * f, grid.iy1 * f, 0.0
+    return Grid(ix0, iy1, grid.cols * f, grid.rows * f, grid.res / f, off)
+
+
+def reduce_max(a: NDArray[np.float32], f: int) -> NDArray[np.float32]:
+    """Agrégation par maximum de blocs f×f (NaN ignorés ; bloc entièrement NaN -> NaN)."""
+    r, c = a.shape
+    if r % f or c % f:
+        raise ValueError("forme non multiple de f")
+    filled = np.where(np.isnan(a), -np.inf, a).reshape(r // f, f, c // f, f)
+    out = filled.max(axis=(1, 3))
+    out[~np.isfinite(out)] = np.nan
+    return out.astype(np.float32)

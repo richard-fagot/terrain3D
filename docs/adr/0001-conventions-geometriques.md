@@ -22,3 +22,15 @@ Option 2 : `vueterrain.domain` (dataclasses + `Protocol`), sans I/O ni dépendan
 ## Conséquences
 - Les modules I/O convertissent vers/depuis rasterio à leur frontière.
 - Les tests du domaine verrouillent ces conventions (`tests/test_domain.py`).
+
+## Amendement (phase 4) — nord du quadrillage et nord vrai
+- « Nord » = **nord du quadrillage Lambert-93** (axe +Y d'EPSG:2154), pour tous les azimuts
+  internes : panoramas (colonne 0), horizons et CSV, secteurs d'intérêt, rotations d'objets.
+- Le nord géographique (vrai) en diffère de la convergence des méridiens γ
+  (γ = n·(λ − 3°), n ≈ 0,7256) : −1,34° au point test, ≈ −5,4° à la pointe bretonne, ≈ +3,4° en
+  Alsace. Convention : **azimut vrai = azimut quadrillage + γ**.
+- Conversions : `vueterrain.viewshed.grid_to_true_azimuth(az, x, y)` et
+  `true_to_grid_azimuth(az, x, y)` (pyproj, différence finie sur le méridien). Toute donnée
+  externe en nord vrai (cap `view:azimuth` Panoramax, boussole, secteur saisi en nord vrai par
+  l'utilisateur) est convertie à la frontière ; γ est indiqué dans le CSV d'horizon, les
+  images et le rapport.

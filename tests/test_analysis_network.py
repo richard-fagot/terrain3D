@@ -43,8 +43,11 @@ def run():
     acq = acquire_fn(BBOX, [PV_XY], far_radius_m=FAR_RADIUS_M, far_resolution=FAR_RES_M)
     t["acquisition"] = time.perf_counter() - t0
     t0 = time.perf_counter()
-    elev = GeoplateformeElevationProvider(load_sources(), default_client(), DiskCache())
-    mid = elev.get_far_dem(Bbox.around(*PV_XY, MID_RADIUS_M), MID_RES_M)
+    far_dems = None  # cascade par défaut : (*scene.mid_dems, scene.far_dem)
+    if not acq.scene.mid_dems:  # repli tant que acquire() ne remplit pas mid_dems
+        elev = GeoplateformeElevationProvider(load_sources(), default_client(), DiskCache())
+        mid = elev.get_far_dem(Bbox.around(*PV_XY, MID_RADIUS_M), MID_RES_M)
+        far_dems = [mid, acq.scene.far_dem]
     t["relief_intermediaire"] = time.perf_counter() - t0
     t0 = time.perf_counter()
     near = find_nearest_360(*PV_XY, 5_000.0)  # attendu : None sur la zone test
@@ -80,7 +83,7 @@ def run():
         OUT,
         heatmap_for="abri",
         panoramax={vp.id: nearest},
-        far_dems=[mid, acq.scene.far_dem],
+        far_dems=far_dems,
         progress=lambda s, f: print(f"  [{f:4.0%}] {s}", flush=True),
     )
     t["analyse"] = time.perf_counter() - t0
@@ -118,10 +121,19 @@ def run():
                 "y": b.y,
                 "estimated": round(b.score, 2),
                 "validated": None if b.validated_score is None else round(b.validated_score, 2),
+                "in_sector": b.in_sector,
+                "margin_deg": b.occlusion_margin_deg,
             }
             for b in hm.best
         ],
         "excluded": {} if hm is None else hm.excluded_reasons,
+        "mid_dems_from_acquire": bool(acq.scene.mid_dems),
+        "rings": [[r.role, r.resolution_m, r.surface] for r in res.rings],
+        "convergence_deg": res.convergence_deg,
+        "panoramax_verdict": [c.verdict for c in res.panoramax],
+        "heatmap_zero_in_sector": res.heatmap_zero_in_sector,
+        "heatmap_in_sector_count": res.heatmap_in_sector_count,
+        "heatmap_best_details": res.heatmap_best_details,
         "warnings": res.warnings,
         "notes": res.notes,
     }
@@ -171,7 +183,8 @@ def test_shelter_metrics_and_heatmap(run):
     m = res.metrics_for("abri")[0]
     assert m.visible and m.score > 0
     hm = res.heatmap
-    assert hm is not None and len(hm.best) == 5
+    assert hm is not None and len(hm.best) in (5, 6)
+    assert any(b.in_sector for b in hm.best)  # meilleure position DANS le secteur fournie
     assert (OUT / "heatmap_abri.tif").is_file() and (OUT / "heatmap_abri.png").is_file()
     assert hm.best[0].validated_score is not None
     assert hm.best[0].validated_score < res.heatmap_initial_score  # critère §7.4
@@ -182,6 +195,10 @@ def test_panoramax_and_report(run):
     assert near is None or near.distance_m <= 5_000
     if nearest is not None:
         assert (OUT / "panoramax_controle.jpg").is_file()
+        chk = res.panoramax[0]
+        assert chk.convergence_deg == pytest.approx(-1.34, abs=0.05)
+        if nearest.distance_m > 1_000:
+            assert not chk.conclusive and "non concluant" in chk.verdict
     text = (OUT / "rapport.html").read_text(encoding="utf-8")
     for s in ("Etalab 2.0", "OpenStreetMap", "CC-BY-SA", "Copernicus"):
         assert s in text

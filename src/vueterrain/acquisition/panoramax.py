@@ -19,6 +19,7 @@ from vueterrain.acquisition.http import (
     ALLOWED_HOSTS,
     AcquisitionError,
     HttpClient,
+    NetworkUnavailableError,
     default_client,
     host_of,
 )
@@ -26,7 +27,9 @@ from vueterrain.acquisition.sources import Sources, load_sources
 from vueterrain.acquisition.wms import check_image
 
 SEARCH_TTL_S = 24 * 3600.0
+REFUSED_TTL_S = 30 * 24 * 3600.0
 SEARCH_LIMIT = 200
+MAX_CANDIDATES = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,11 +75,15 @@ def find_nearest_360(
     cache: DiskCache | None = None,
     sources: Sources | None = None,
     warnings: list[str] | None = None,
+    max_candidates: int = MAX_CANDIDATES,
 ) -> Panoramax360 | None:
     """Photo 360° la plus proche de (x, y) (L93) dans un rayon `radius_m`, ou None.
 
     Un candidat dont l'asset est hébergé hors liste blanche (y compris par redirection) est
-    écarté (consigné dans `warnings`) et le suivant est essayé.
+    écarté et le suivant est essayé, dans la limite de `max_candidates` téléchargements par API.
+    Le refus est mémorisé en cache par identifiant de photo (pas de nouvelle requête au
+    lancement suivant) ; une erreur de transport (réseau absent) arrête tout. Les écarts sont
+    résumés en UNE ligne de `warnings`.
     """
     warnings = warnings if warnings is not None else []
     from pyproj import Transformer
@@ -94,6 +101,15 @@ def find_nearest_360(
 
     errors: list[str] = []
     answered = False
+    skipped = 0
+
+    def summary() -> None:
+        if skipped:
+            warnings.append(
+                f"Panoramax : {skipped} photo(s) 360° écartée(s) (asset hors liste blanche "
+                "ou illisible)"
+            )
+
     for api in apis:
         key = DiskCache.make_key("STAC|" + api, "search", bbox, 0.0, "json", str(SEARCH_LIMIT))
 
@@ -104,6 +120,9 @@ def find_nearest_360(
         try:
             raw = cache.get_or_fetch(key, fetch, max_age_s=SEARCH_TTL_S, validate=_validate_search)
             feats = json.loads(raw).get("features", [])
+        except NetworkUnavailableError as e:
+            summary()
+            raise NetworkUnavailableError(f"Panoramax indisponible (réseau) : {e}") from e
         except (AcquisitionError, ValueError) as e:
             errors.append(f"{api}: {e}")
             continue
@@ -115,7 +134,7 @@ def find_nearest_360(
             if not sd or not is_360(props):
                 continue
             if host_of(sd) not in ALLOWED_HOSTS:
-                warnings.append(f"Panoramax {f.get('id')} ignorée : asset hors liste blanche")
+                skipped += 1
                 continue
             lon, lat = f["geometry"]["coordinates"][:2]
             fx, fy = to_l93.transform(lon, lat)
@@ -124,22 +143,36 @@ def find_nearest_360(
                 cands.append((d, f, fx, fy))
         cands.sort(key=lambda c: c[0])
         chosen: tuple[float, dict[str, Any], float, float, str] | None = None
+        tried = 0
         for d, f, fx, fy in cands:
             sd = f["assets"]["sd"]["href"]
             ikey = DiskCache.make_key("panoramax-asset", f["id"], (0, 0, 0, 0), 0.0, "sd")
+            rkey = DiskCache.make_key("panoramax-refused", f["id"], (0, 0, 0, 0), 0.0, "sd")
+            if tried >= max_candidates:
+                break
+            if cache.get(rkey, max_age_s=REFUSED_TTL_S) is not None:
+                tried += 1  # refus déjà connu : aucune requête, mais compte dans la limite
+                skipped += 1
+                continue
 
             def fetch_asset(url: str = sd) -> bytes:
                 return client.get(url, ogc_check=False).content
 
+            tried += 1
             try:
                 cache.get_or_fetch(ikey, fetch_asset, suffix=".jpg", validate=check_image)
+            except NetworkUnavailableError as e:
+                summary()
+                raise NetworkUnavailableError(f"Panoramax indisponible (réseau) : {e}") from e
             except AcquisitionError as e:  # dont HostNotAllowedError (redirection hors liste)
-                warnings.append(f"Panoramax {f.get('id')} ignorée : {e}")
+                skipped += 1
+                cache.put(rkey, str(e).encode()[:300])
                 continue
             chosen = (d, f, fx, fy, ikey)
             break
         if chosen is None:
             continue
+        summary()
         d, f, fx, fy, ikey = chosen
         props = f["properties"]
         sd = f["assets"]["sd"]["href"]
@@ -163,6 +196,7 @@ def find_nearest_360(
             path=cache.path_for(ikey, ".jpg"),
             attribution=need.attribution,
         )
+    summary()
     if errors and not answered:
         raise AcquisitionError("Panoramax indisponible : " + " ; ".join(errors))
     return None

@@ -159,16 +159,22 @@ class CopernicusProvider:
             if not ok:
                 raise AcquisitionError("cache Copernicus de forme inattendue")
 
-        def compute() -> bytes:
-            data, used = self._compute(grid, tiles, (lon_min, lat_min, lon_max, lat_max))
+        raw: bytes | None = None
+        failures: list[str] = []
+        if self.cache is not None:
+            raw = self.cache.get(key)
+            if raw is not None:
+                try:
+                    validate(raw)
+                except AcquisitionError:
+                    raw = None
+        if raw is None:
+            data, used, failures = self._compute(grid, tiles, (lon_min, lat_min, lon_max, lat_max))
             buf = io.BytesIO()
             np.savez(buf, data=data, used=np.int64(used))
-            return buf.getvalue()
-
-        if self.cache is not None:
-            raw = self.cache.get_or_fetch(key, compute, validate=validate)
-        else:
-            raw = compute()
+            raw = buf.getvalue()
+            if self.cache is not None and not failures:  # jamais de résultat partiel en cache
+                self.cache.put(key, raw)
         with np.load(io.BytesIO(raw), allow_pickle=False) as z:
             dst = z["data"].astype(np.float32)
             used = int(z["used"])
@@ -181,7 +187,11 @@ class CopernicusProvider:
             attribution=self.need.attribution,
             fallback_used=True,
             nodata_fraction=float(np.isnan(dst).mean()),
-            notes=(COPERNICUS_NOTE, f"{used} dalle(s) lue(s) en fenêtré via HTTP range"),
+            notes=(
+                COPERNICUS_NOTE,
+                f"{used} dalle(s) lue(s) en fenêtré via HTTP range",
+                *((f"dalle(s) en échec ignorée(s) : {'; '.join(failures)}",) if failures else ()),
+            ),
         )
         return dst, prov, used
 
@@ -190,7 +200,7 @@ class CopernicusProvider:
         grid: Grid,
         tiles: list[tuple[int, int]],
         lonlat: tuple[float, float, float, float],
-    ) -> tuple[NDArray[np.float32], int]:
+    ) -> tuple[NDArray[np.float32], int, list[str]]:
         from rasterio.errors import RasterioError
         from rasterio.transform import Affine
         from rasterio.warp import Resampling, reproject
@@ -200,6 +210,7 @@ class CopernicusProvider:
         dst = np.full(grid.shape, np.nan, dtype=np.float32)
         dst_transform = Affine(*grid.transform.to_affine_tuple())
         used = 0
+        failures: list[str] = []
         for lo, la in tiles:
             url = tile_url(self.need, lo, la)
             if not self._tile_exists(url):  # pas de dalle (mer)
@@ -217,7 +228,8 @@ class CopernicusProvider:
                     src_nodata = ds.nodata
                     src_crs = ds.crs
             except (RasterioError, OSError) as e:
-                raise AcquisitionError(f"lecture Copernicus impossible ({url}) : {e}") from e
+                failures.append(f"{tile_name(lo, la)} ({e})")  # les autres dalles restent utiles
+                continue
             reproject(
                 source=src,
                 destination=dst,
@@ -232,7 +244,9 @@ class CopernicusProvider:
             )
             used += 1
         if used == 0:
+            why = f" ; échecs : {'; '.join(failures)}" if failures else ""
             raise AcquisitionError(
-                "aucune dalle Copernicus GLO-30 sur l'emprise (mer ou hors zone)"
+                "lecture Copernicus impossible : aucune dalle lue sur l'emprise "
+                f"(mer ou hors zone){why}"
             )
-        return dst, used
+        return dst, used, failures

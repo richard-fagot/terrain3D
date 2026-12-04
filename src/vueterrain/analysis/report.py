@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image
 
 from vueterrain.analysis.attributions import ALL_ATTRIBUTIONS, LICENSE_URLS
+from vueterrain.analysis.panoramax import DERIVATIVE_NOTICE, fmt_distance
 
 if TYPE_CHECKING:
     from vueterrain.analysis.run import AnalysisResult
@@ -30,6 +31,13 @@ img{max-width:100%;border:1px solid #ccc;margin:6px 0}
 .note{background:#eef6ff;border-left:4px solid #48c;padding:6px 10px;margin:4px 0}
 .small{font-size:.85em;color:#555}figure{margin:12px 0}figcaption{font-size:.9em;color:#444}
 """
+
+
+def _spec_res(res: AnalysisResult) -> str:
+    for v in res.per_viewpoint.values():
+        sp = v.reference.spec
+        return f"{sp.az_res_deg:g}° (azimut) × {sp.el_res_deg:g}° (élévation)"
+    return "0,1°"
 
 
 def _esc(x: object) -> str:
@@ -90,15 +98,22 @@ def render_report(res: AnalysisResult, base: Path, embed_images: bool = True) ->
     # Points de vue et objets
     a(
         "<h2>Points de vue et objets</h2><table><tr><th class='l'>Point de vue</th><th>X</th>"
-        "<th>Y</th><th>Sol (m)</th><th>Œil (m)</th><th class='l'>Secteurs</th><th>Poids</th></tr>"
+        "<th>Y</th><th>Sol (m)</th><th>Œil (m)</th><th class='l'>Secteurs (az. L93)</th>"
+        "<th>Poids</th><th>Convergence γ (°)</th></tr>"
     )
     for v in res.viewpoints:
         sect = ", ".join(f"{s.az_start:g}°–{s.az_end:g}° (±{s.falloff_deg:g}°)" for s in v.sectors)
         a(
             f"<tr><td class='l'>{_esc(v.label or v.id)}</td><td>{v.x:.1f}</td><td>{v.y:.1f}</td>"
             f"<td>{_fmt(v.ground_z or 0.0)}</td><td>{_fmt(v.eye_z)}</td>"
-            f"<td class='l'>{_esc(sect or 'toutes directions')}</td><td>{v.weight:g}</td></tr>"
+            f"<td class='l'>{_esc(sect or 'toutes directions')}</td><td>{v.weight:g}</td>"
+            f"<td>{res.convergence_deg.get(v.id, float('nan')):+.2f}</td></tr>"
         )
+    a(
+        "</table><p class='small'>Tous les azimuts (secteurs, panoramas, horizon) sont comptés "
+        "depuis le <b>nord du quadrillage Lambert-93</b>, pas depuis le nord géographique : "
+        "azimut vrai = azimut L93 + γ (γ = convergence des méridiens au point de vue).</p><table>"
+    )
     a(
         "</table><table><tr><th class='l'>Objet</th><th class='l'>Forme</th><th>X</th><th>Y</th>"
         "<th>Base (m)</th><th>Dimensions (m)</th><th>Rotation</th></tr>"
@@ -152,12 +167,20 @@ def render_report(res: AnalysisResult, base: Path, embed_images: bool = True) ->
         ):
             a(_figure(res, f"{key}:{vid}", cap, base, embed_images))
         a("<h3>Horizon lointain</h3>")
-        a(_figure(res, f"horizon_png:{vid}", "Profil d'horizon (relief nu)", base, embed_images))
+        a(
+            _figure(
+                res,
+                f"horizon_png:{vid}",
+                f"Profil d'horizon – cascade {res.horizon_cascade}",
+                base,
+                embed_images,
+            )
+        )
         hz = res.per_viewpoint[vid].horizon
         if hz is not None:
             a(
-                "<table><tr><th>Secteur (°)</th><th>Élév. max (°)</th><th>Azimut (°)</th>"
-                "<th>Distance de crête (km)</th></tr>"
+                "<table><tr><th>Secteur (° L93)</th><th>Élév. max (°)</th><th>Azimut (° L93)</th>"
+                "<th>Distance de crête</th></tr>"
             )
             for a0 in range(0, 360, 30):
                 sel = (hz.azimuths_deg >= a0) & (hz.azimuths_deg < a0 + 30)
@@ -167,12 +190,16 @@ def render_report(res: AnalysisResult, base: Path, embed_images: bool = True) ->
                 a(
                     f"<tr><td>{a0}–{a0 + 30}</td><td>{hz.elevations_deg[sel][i]:.2f}</td>"
                     f"<td>{hz.azimuths_deg[sel][i]:.1f}</td>"
-                    f"<td>{hz.distances_m[sel][i] / 1000:.1f}</td></tr>"
+                    f"<td>{fmt_distance(float(hz.distances_m[sel][i]))}</td></tr>"
                 )
             a("</table>")
             csv = res.files.get(f"horizon_csv:{vid}")
             if csv is not None:
-                a(f"<p class='small'>CSV : {_esc(csv.name)}</p>")
+                a(
+                    f"<p class='small'>CSV : {_esc(csv.name)} – horizon du relief calculé sur la "
+                    f"cascade {_esc(res.horizon_cascade)} (sans la végétation ni le bâti de la "
+                    "scène : MNT).</p>"
+                )
 
     # Heatmap
     if res.heatmap is not None and res.heatmap_object is not None:
@@ -187,24 +214,49 @@ def render_report(res: AnalysisResult, base: Path, embed_images: bool = True) ->
                 embed_images,
             )
         )
+        init_sect = {True: "dans", False: "hors du", None: "?"}[res.heatmap_initial_in_sector]
         a(
-            f"<p>Position initiale ({o.x:.1f}, {o.y:.1f}) : score "
+            f"<p>Position initiale ({o.x:.1f}, {o.y:.1f}, {init_sect} secteur d'intérêt) : score "
             f"<b>{_fmt(res.heatmap_initial_score or 0.0, 1)}</b>. Exclusions : "
             + _esc(", ".join(f"{k} {v}" for k, v in hm.excluded_reasons.items()) or "aucune")
-            + ".</p>"
+            + f". Positions candidates dans un secteur d'intérêt : {res.heatmap_in_sector_count}"
+            f", dont <b>{res.heatmap_zero_in_sector}</b> à score nul (objet invisible).</p>"
         )
         a(
-            "<table><tr><th>Rang</th><th>X</th><th>Y</th><th>Score estimé</th>"
-            "<th>Score validé (rendu exact)</th><th>Gain / initial</th></tr>"
+            "<p class='note'>Un score de 0 signifie que l'objet est <b>invisible</b> depuis les "
+            "points de vue (masqué par le relief, la végétation ou le bâti) <b>ou</b> entièrement "
+            "<b>hors des secteurs d'intérêt</b> (poids nul). La colonne « visible (sans "
+            "pondération) » distingue les deux cas. Ex æquo départagés par la marge d'occlusion "
+            "(réserve angulaire sous la ligne de masque : plus elle est grande, mieux l'objet est "
+            "caché), puis par la distance aux points de vue. Les positions retenues sont "
+            "espacées d'au moins 10 m (paramétrable).</p>"
         )
+        a(
+            "<table><tr><th>Rang</th><th>X</th><th>Y</th><th>Dans le secteur</th>"
+            "<th>Score estimé</th><th>Score validé (rendu exact)</th><th>Gain / initial</th>"
+            "<th>Visible (sans pondération)</th><th>Angle solide brut (sr)</th>"
+            "<th>Marge d'occlusion (°)</th></tr>"
+        )
+        n_top = len(hm.best)
         for k, b in enumerate(hm.best, 1):
             sc = b.validated_score if b.validated_score is not None else b.score
             gain = (res.heatmap_initial_score or 0.0) - sc
+            det = res.heatmap_best_details[k - 1] if k - 1 < len(res.heatmap_best_details) else {}
+            extra = k == n_top and b.in_sector and not any(c.in_sector for c in hm.best[:-1])
+            rank = "meilleure dans le secteur" if extra else str(k)
+            mg = b.occlusion_margin_deg
+            mg_txt = "–" if mg is None else (f"{mg:+.1f}" if abs(mg) < 89 else "aucun masque")
+            vis = det.get("visible")
             a(
-                f"<tr><td>{k}</td><td>{b.x:.1f}</td><td>{b.y:.1f}</td><td>{b.score:.2f}</td>"
-                f"<td><b>{_fmt(b.validated_score or 0.0)}</b></td><td>{gain:+.1f}</td></tr>"
+                f"<tr><td>{rank}</td><td>{b.x:.1f}</td><td>{b.y:.1f}</td>"
+                f"<td>{'oui' if b.in_sector else 'non'}</td><td>{b.score:.2f}</td>"
+                f"<td><b>{_fmt(b.validated_score or 0.0)}</b></td><td>{gain:+.1f}</td>"
+                f"<td>{'–' if vis is None else ('oui' if vis else 'non')}</td>"
+                f"<td>{float(det.get('solid_angle_sr', 0.0)):.5f}</td><td>{mg_txt}</td></tr>"
             )
         a("</table>")
+        if not any(b.in_sector for b in hm.best):
+            a("<p class='warn'>Aucune position candidate dans un secteur d'intérêt.</p>")
         tif = res.files.get(f"heatmap_tif:{o.id}")
         if tif is not None:
             a(f"<p class='small'>GeoTIFF : {_esc(tif.name)} (EPSG:2154, NaN = exclu).</p>")
@@ -215,22 +267,71 @@ def render_report(res: AnalysisResult, base: Path, embed_images: bool = True) ->
         a("<p>Aucune photo 360° de contrôle (cas normal).</p>")
     for c in res.panoramax:
         a(
-            f"<p>Photo {_esc(c.photo_id)} à {c.photo_distance_m / 1000:.2f} km du PV "
-            f"{_esc(c.viewpoint_id)} ({c.photo_x:.0f}, {c.photo_y:.0f}), cap {c.heading_deg:.1f}°, "
-            f"{_esc(c.datetime or '')} – {_esc(c.producer or '')} – licence {_esc(c.license)}. "
-            f"{_esc(c.attribution)}</p>"
+            f"<p>Photo {_esc(c.photo_id)} à <b>{fmt_distance(c.photo_distance_m)}</b> du PV "
+            f"{_esc(c.viewpoint_id)} ({c.photo_x:.0f}, {c.photo_y:.0f}) ; cap des métadonnées "
+            f"{c.heading_deg:.1f}° (nord vrai) = {c.heading_grid_deg:.1f}° (quadrillage L93, "
+            f"γ = {c.convergence_deg:+.2f}°) ; {_esc(c.datetime or '')} – "
+            f"{_esc(c.producer or '')} – licence {_esc(c.license)}. {_esc(c.attribution)}</p>"
         )
+        cls = "note" if c.conclusive else "warn"
+        a(f"<div class='{cls}'><b>{_esc(c.verdict)}</b></div>")
         for n in c.notes:
             a(f"<div class='note'>{_esc(n)}</div>")
         a(
             _figure(
                 res,
                 f"panoramax:{c.viewpoint_id}",
-                "Ligne d'horizon calculée (rouge) depuis la position de la photo",
+                "Ligne d'horizon calculée (rouge) depuis la position de la photo. "
+                + DERIVATIVE_NOTICE,
                 base,
                 embed_images,
             )
         )
+
+    # Limites
+    a("<h2>Limites et précision</h2><ul>")
+    a(
+        "<li><b>Rendu 2,5D</b> : le terrain est un champ de hauteur (une altitude par point) ; "
+        "pas de surplombs (dessous d'arbres, auvents, ponts). Les faces verticales du MNS (bord "
+        "des haies, façades) sont texturées par l'ortho étirée.</li>"
+    )
+    a(
+        f"<li><b>Précision angulaire</b> : {_esc(_spec_res(res))} par pixel de panorama ; "
+        "arêtes d'objets exactes au centre de pixel près ; pas d'anticrénelage.</li>"
+    )
+    if res.rings:
+        a(
+            "<li><b>Anneaux de rendu</b> (résolution effective et nature de surface) :"
+            "<table><tr><th class='l'>Anneau</th><th>Résolution</th><th>Portée</th>"
+            "<th class='l'>Surface</th><th class='l'>Sources</th></tr>"
+        )
+        for r in res.rings:
+            a(
+                f"<tr><td class='l'>{_esc(r.role)}</td><td>{r.resolution_m:g} m</td>"
+                f"<td>{fmt_distance(r.extent_m)}</td><td class='l'>{_esc(r.surface)}</td>"
+                f"<td class='l small'>{_esc(r.sources)}</td></tr>"
+            )
+        a("</table></li>")
+        if any("MNT" in r.surface and "MNS" not in r.surface for r in res.rings):
+            a(
+                "<li><b>Végétation absente</b> des anneaux en MNT (sol nu) : forêts et bâti "
+                "n'y masquent pas l'horizon ; l'impact réel peut être plus faible.</li>"
+            )
+    a(
+        f"<li><b>CSV d'horizon</b> : relief calculé sur la cascade "
+        f"{_esc(res.horizon_cascade)} : premier anneau = MNT de la scène (sans végétation ni bâti, "
+        "donc parfois plus bas que la ligne de ciel du panorama) ; les anneaux en MNS incluent "
+        "haies, bois et bâti, qui peuvent former l'horizon à quelques centaines de mètres (la "
+        "colonne « distance de crête » le montre).</li>"
+    )
+    a(
+        "<li><b>Copernicus DEM</b> (utilisé hors de France ou dans les trous RGE ALTI) est un "
+        "MNS : canopée et bâti inclus, altitudes EGM2008 (écart ≲ 1 m à NGF-IGN69).</li>"
+    )
+    a(
+        "<li><b>Azimuts</b> : nord du quadrillage Lambert-93 (voir γ ci-dessus) ; courbure "
+        "terrestre et réfraction (k = 0,13) corrigées.</li></ul>"
+    )
 
     # Sources
     a(

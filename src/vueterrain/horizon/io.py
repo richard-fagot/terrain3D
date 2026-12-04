@@ -48,15 +48,25 @@ def write_horizon_csv(
     provenance: Sequence[Provenance] = (),
     viewpoint: Viewpoint | None = None,
     attributions: Sequence[str] = (),
+    convergence_deg: float | None = None,
+    cascade: str = "",
 ) -> Path:
     """CSV (azimut, élévation, distance de crête) précédé de métadonnées en commentaires
     (`#`) : point de vue, paramètres, sources, licences et attributions."""
     p = Path(path)
     meta = [
-        "VueTerrain - profil d'horizon (azimut depuis le nord, sens horaire ; élévation "
-        "apparente corrigée courbure + réfraction ; distance horizontale de crête)",
-        f"viewpoint: {profile.viewpoint_id}",
+        "VueTerrain - profil d'horizon (élévation apparente corrigée courbure + réfraction ; "
+        "distance horizontale de crête)",
+        "azimuth_deg: degrés depuis le NORD DU QUADRILLAGE LAMBERT-93 (EPSG:2154), sens horaire",
     ]
+    if convergence_deg is not None:
+        meta.append(
+            f"meridian_convergence_deg: {convergence_deg:+.4f} "
+            "(azimut vrai = azimut quadrillage + convergence)"
+        )
+    meta.append(f"viewpoint: {profile.viewpoint_id}")
+    if cascade:
+        meta.append(f"dem_cascade: {cascade}")
     if viewpoint is not None:
         eye = f" eye_z={viewpoint.eye_z:.2f}" if viewpoint.ground_z is not None else ""
         meta.append(f"position_l93: x={viewpoint.x:.2f} y={viewpoint.y:.2f}{eye} (NGF-IGN69)")
@@ -97,6 +107,7 @@ def horizon_to_image(
     width: int = 1800,
     height: int = 360,
     attributions: Sequence[str] = (),
+    note: str = "",
 ) -> Image.Image:
     """Silhouette d'horizon (azimut 0 = nord à gauche) sur fond de ciel.
 
@@ -146,7 +157,8 @@ def horizon_to_image(
             draw.text((x + 2, plot_h + 2), names.get(a, f"{a}°"), fill=(0, 0, 0), font=font)
     draw.text(
         (margin_l + 4, 4),
-        f"Horizon - PV {profile.viewpoint_id} - portée {profile.max_distance_m / 1000:.0f} km",
+        f"Horizon - PV {profile.viewpoint_id} - portée {profile.max_distance_m / 1000:.0f} km"
+        f" - azimuts : nord du quadrillage L93{(' - ' + note) if note else ''}",
         fill=(0, 0, 0),
         font=font,
     )
@@ -161,6 +173,7 @@ def horizon_to_png(
     width: int = 1800,
     height: int = 360,
     attributions: Sequence[str] = (),
+    note: str = "",
 ) -> Path:
     """PNG de l'horizon ; attributions dessinées ET dans les métadonnées PNG (tEXt)."""
     p = Path(path)
@@ -168,5 +181,5 @@ def horizon_to_png(
     info.add_text("Software", "VueTerrain")
     if attributions:
         info.add_text("Copyright", " ; ".join(attributions))
-    horizon_to_image(profile, width, height, attributions).save(p, pnginfo=info)
+    horizon_to_image(profile, width, height, attributions, note).save(p, pnginfo=info)
     return p

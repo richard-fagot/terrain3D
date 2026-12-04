@@ -77,6 +77,7 @@ class FakeGeoplateforme:
         self.blank_layers: set[str] = set()
         self.xml_layers: set[str] = set()
         self.copernicus_404 = False
+        self.dsm_spike: Mask | None = None  # arbre isolé (+30 m) dans le MNS
         self.truncate = False  # réponse BIL tronquée (cache poisoning)
 
     # ------------------------------------------------------------------ helpers
@@ -135,6 +136,8 @@ class FakeGeoplateforme:
         if layer == layers["dtm"] or layer == layers["dsm"]:
             if layer == layers["dsm"]:
                 z = z + 5.0
+                if self.dsm_spike is not None:
+                    z[self.dsm_spike(X, Y)] += 30.0
             elif self.quarry is not None:
                 z[self.quarry(X, Y)] = -12.0
             if self.lidar_hole is not None:

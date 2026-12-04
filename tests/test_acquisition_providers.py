@@ -376,6 +376,7 @@ def test_acquire_scene_progress_and_hosts(tmp_path):
         BBOX,
         viewpoints_xy=[(550100.0, 6237800.0)],
         far_radius_m=500.0,
+        mid_radius_m=150.0,
         progress=lambda s, f: steps.append((s, f)),
         far_resolution=25.0,
         sources=server.sources,
@@ -390,7 +391,20 @@ def test_acquire_scene_progress_and_hosts(tmp_path):
     assert not np.isnan(scene.dtm.data).any()
     fr = [f for _, f in steps]
     assert fr[0] == 0.0 and fr[-1] == 1.0 and fr == sorted(fr)
-    assert {s for s, _ in steps} >= {"MNT", "MNS", "ortho", "relief lointain"}
+    assert {s for s, _ in steps} >= {
+        "MNT",
+        "MNS",
+        "ortho",
+        "relief intermédiaire",
+        "relief lointain",
+    }
+    # cascade de rendu (*mid_dems, far_dem) : du plus fin au plus grossier
+    assert len(scene.mid_dems) == 1 and scene.mid_dems[0].res == 5.0
+    cascade = [scene.dtm.res, *(m.res for m in scene.mid_dems), scene.far_dem.res]
+    assert cascade == sorted(cascade) and len(set(cascade)) == 3
+    ring = BBOX.buffer(150.0).snap(5.0)
+    mb = scene.mid_dems[0].bbox
+    assert mb.xmin <= ring.xmin and mb.ymax >= ring.ymax and mb.xmax >= ring.xmax
     assert res.hosts_contacted == {"data.geopf.fr"} <= ALLOWED_HOSTS
     assert res.cache_misses > 0
     # 2e acquisition : aucune requête
@@ -399,6 +413,7 @@ def test_acquire_scene_progress_and_hosts(tmp_path):
         BBOX,
         viewpoints_xy=[(550100.0, 6237800.0)],
         far_radius_m=500.0,
+        mid_radius_m=150.0,
         far_resolution=25.0,
         sources=server.sources,
         client=client,
@@ -411,6 +426,7 @@ def test_acquire_scene_progress_and_hosts(tmp_path):
         acquire_scene(
             BBOX,
             far_radius_m=0,
+            mid_radius_m=0,
             with_ortho=False,
             sources=server.sources,
             client=client,
@@ -428,6 +444,7 @@ def test_acquire_fills_residual_holes_and_reports(tmp_path):
     res = acquire(
         BBOX,
         far_radius_m=0,
+        mid_radius_m=0,
         with_ortho=False,
         sources=server.sources,
         client=client,
@@ -436,3 +453,89 @@ def test_acquire_fills_residual_holes_and_reports(tmp_path):
     assert not np.isnan(res.scene.dtm.data).any() and not np.isnan(res.scene.dsm.data).any()
     assert any("plus proche voisin" in w for w in res.warnings)
     assert any("plus proche voisin" in n for n in res.scene.dtm.provenance[-1].notes)
+
+
+# --------------------------------------------------------------------------- anneau intermédiaire
+def mid_provider(tmp_path, server=None):  # type: ignore[no-untyped-def]
+    return provider(tmp_path, server)
+
+
+def test_mid_dem_dsm_keeps_isolated_tree_via_max_aggregation(tmp_path):
+    """Un arbre isolé d'un pixel (1 m) survit à la réduction 1 m -> 5 m (maximum, pas moyenne)."""
+    server = FakeGeoplateforme()
+    server.dsm_spike = lambda X, Y: (np.abs(X - 550101) < 0.4) & (np.abs(Y - 6237802) < 0.4)
+    server, client, cache, p = provider(tmp_path, server)
+    ring = BBOX.buffer(100.0)
+    r = p.get_mid_dem(ring, 5.0, "dsm")
+    assert r.res == 5.0 and r.data.dtype == np.float32
+    X, Y = r.cell_centers()
+    cell = (np.abs(X - 550102.5) < 2.6) & (np.abs(Y - 6237802.5) < 2.6)
+    cell &= (X - 2.5 <= 550101) & (X + 2.5 > 550101) & (Y - 2.5 <= 6237802) & (Y + 2.5 > 6237802)
+    assert cell.sum() == 1
+    assert r.data[cell][0] > base_z(X, Y)[cell][0] + 5.0 + 29.0  # +35 conservé (moyenne : +11)
+    notes = " ".join(n for pv in r.provenance for n in pv.notes)
+    assert "par maximum de blocs 5x5" in notes
+    # requêtes de la grille fine 1 m (pas de WMS à 5 m pour le MNS)
+    widths = {int(q["WIDTH"]) for req in server.requests if "WIDTH" in (q := dict(req.url.params))}
+    assert 5 * r.shape[1] in widths
+
+
+def test_mid_dem_without_lidar_is_rgealti_with_warning(tmp_path):
+    from vueterrain.acquisition import acquire
+
+    server = FakeGeoplateforme()
+    server.lidar_present = False
+    server, client, cache = make_env(tmp_path, server)
+    res = acquire(
+        BBOX,
+        far_radius_m=0,
+        with_ortho=False,
+        mid_radius_m=150.0,
+        sources=server.sources,
+        client=client,
+        cache=cache,
+    )
+    (mid,) = res.scene.mid_dems
+    X, Y = mid.cell_centers()
+    inner = (X > 549900) & (X < 550300) & (Y > 6237600) & (Y < 6238000)
+    assert np.allclose(mid.data[inner], (base_z(X, Y) + 0.3)[inner], atol=1e-3)  # sol nu RGE
+    assert any("anneau intermédiaire sans sursol" in w for w in res.warnings)
+    assert any("sursol inconnu" in n for pv in mid.provenance for n in pv.notes)
+
+
+def test_mid_dem_holes_filled_by_rgealti_ground_noted(tmp_path):
+    server = FakeGeoplateforme()
+    server.lidar_hole = lambda X, Y: (X > 550080) & (Y > 6237800)
+    _, _, _, p = provider(tmp_path, server)
+    r = p.get_mid_dem(BBOX.buffer(100.0), 5.0, "dsm")
+    assert not np.isnan(r.data).any()
+    notes = " ".join(n for pv in r.provenance for n in pv.notes)
+    assert "sursol inconnu à ces endroits" in notes
+    assert any(pv.fallback_used for pv in r.provenance)
+
+
+def test_mid_params_disable_and_dtm_surface(tmp_path):
+    from vueterrain.acquisition import acquire
+
+    server, client, cache = make_env(tmp_path)
+    kw = dict(far_radius_m=0, with_ortho=False, sources=server.sources, client=client, cache=cache)
+    assert acquire(BBOX, mid_radius_m=0, **kw).scene.mid_dems == ()  # type: ignore[arg-type]
+    r = acquire(BBOX, mid_radius_m=120.0, mid_resolution=10.0, mid_surface="dtm", **kw)  # type: ignore[arg-type]
+    (m,) = r.scene.mid_dems
+    assert m.res == 10.0
+    X, Y = m.cell_centers()
+    assert np.allclose(m.data, base_z(X, Y), atol=1.0)  # MNT (pas +5 m de sursol)
+    with pytest.raises(ValueError):
+        GeoplateformeElevationProvider(server.sources, client, cache).get_mid_dem(
+            BBOX, 5.0, "autre"
+        )
+
+
+def test_default_far_resolution_adapts_to_radius(tmp_path):
+    from vueterrain.acquisition import acquire
+
+    server, client, cache = make_env(tmp_path)
+    kw = dict(with_ortho=False, mid_radius_m=0, sources=server.sources, client=client, cache=cache)
+    near = acquire(BBOX, far_radius_m=3000.0, **kw)  # type: ignore[arg-type]
+    far = acquire(BBOX, far_radius_m=51_000.0, **kw)  # type: ignore[arg-type]
+    assert near.scene.far_dem.res == 25.0 and far.scene.far_dem.res == 50.0  # type: ignore[union-attr]

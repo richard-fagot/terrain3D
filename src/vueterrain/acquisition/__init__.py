@@ -11,6 +11,7 @@ from vueterrain.acquisition.http import (
     AcquisitionError,
     HostNotAllowedError,
     HttpClient,
+    NetworkUnavailableError,
     ServiceExceptionError,
     default_client,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "GeoplateformeOrthoProvider",
     "HostNotAllowedError",
     "HttpClient",
+    "NetworkUnavailableError",
     "Panoramax360",
     "ServiceExceptionError",
     "Sources",

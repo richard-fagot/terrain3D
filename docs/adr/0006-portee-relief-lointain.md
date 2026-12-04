@@ -1,6 +1,6 @@
 # ADR 0006 — Portée et résolution du relief lointain (horizon)
 
-**Statut** : proposé (phase 4) — à reprendre dans `acquisition` (défaut `DEFAULT_FAR_RADIUS_M`)
+**Statut** : acceptée (gate phase 4) — mise en œuvre de l'acquisition confiée à `acquisition/`
 
 ## Contexte
 SPEC : horizon « jusqu'à 30–50 km ». Zone test (Haute-Garonne, 43,22 N) : la chaîne pyrénéenne
@@ -16,16 +16,23 @@ est à 45–80 km au sud. Mesures sur la zone test (PV 550100, 6237800, œil 1,1
 À 50 km, l'horizon est tronqué sur une large part du secteur (crêtes « collées » au bord).
 
 ## Décision
+**100 km à 50 m + anneau intermédiaire MNS 5 m sur ≈ 2 km** (`TerrainScene.far_dem` et
+`TerrainScene.mid_dems`) ; cascade de rendu et d'horizon = `(*scene.mid_dems, scene.far_dem)`.
+
 - Portée par défaut **100 km à 50 m** (4005² px, 64 Mo float32 ; 45 s au premier
   téléchargement, cache ensuite ; RGE ALTI + Copernicus au-delà de la frontière). Minimum 50 km.
   À 50 m, l'erreur de lissage d'une crête à ≥ 30 km reste < 0,1° (taille d'un pixel de panorama).
-- **Cascade** : DEM intermédiaire 5 km à 5 m (2001², 6 s) pour le relief proche hors scène
-  (0,1–5 km), où 50 m serait trop grossier (une butte à 500 m est sous-échantillonnée de 5,7°
-  par pixel de DEM). `run_analysis(far_dems=[mid, far])`, horizon par `combined_horizon`.
+- **Anneau intermédiaire** : MNS LiDAR HD rééchantillonné à 5 m sur ≈ 2 km (repli RGE ALTI
+  5 m, alors sol nu : végétation absente, signalé dans le rapport) pour le relief proche hors
+  scène, où 50 m serait trop grossier (une butte à 500 m serait représentée par des mailles de
+  5,7° d'ouverture). Phase 4 : prototype RGE ALTI 5 m sur 5 km (2001², 6 s), passé
+  explicitement par `run_analysis(far_dems=[mid, far])` ; horizon par `combined_horizon`.
 - Les DEM grossiers sont du sol nu (RGE ALTI) ; Copernicus (au-delà de la frontière) est un MNS.
 
 ## Conséquences
-- Proposition à l'orchestrateur : `acquire(far_radius_m=100 km)` par défaut avec
-  `far_resolution=50` si `far_radius_m > 50 km`, et un champ `TerrainScene.mid_dem` (ou
-  `far_dems: tuple[Raster, ...]`) pour porter la cascade sans paramètre supplémentaire.
+- Domaine : `TerrainScene.mid_dems` (fait) ; `acquire()` remplit `mid_dems` et `far_dem`
+  (100 km, 50 m) — tâche de l'agent d'acquisition. Le rendu et `run_analysis` utilisent la
+  cascade par défaut sans paramètre.
+- Le CSV d'horizon est calculé sur MNT de la scène → `mid_dems` → `far_dem` ; son en-tête
+  décrit la cascade effective et la nature (MNS/MNT) de chaque anneau.
 - Rendu du fond : +2,7 s par panorama (3,5 s au total) ; horizon : 1,5 s.

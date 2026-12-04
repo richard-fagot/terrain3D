@@ -79,6 +79,8 @@ def scene():
         _with_prov(far, PROV_IGN, PROV_COP),
         _with_prov(ortho, PROV_IGN),
     )
+    mid = synthetic.flat(Bbox.around(X0 + 50, Y0 + 50, 1000.0), 5.0, 300.0)
+    s.mid_dems = (_with_prov(mid, PROV_IGN),)
     s.warnings = ("MNS : 3 px comblés (test)",)
     return s
 
@@ -189,7 +191,7 @@ def test_metrics_and_far_relief(result):
 
 def test_heatmap_geotiff_and_better_than_initial(result):
     hm = result.heatmap
-    assert hm is not None and len(hm.best) == 5
+    assert hm is not None and len(hm.best) in (5, 6)
     with rasterio.open(result.out_dir / "heatmap_abri.tif") as ds:
         assert ds.crs.to_epsg() == 2154
         data = ds.read(1)
@@ -277,3 +279,96 @@ def test_report_html_valid_and_complete(result):
 def test_report_relative_links(result):
     html = render_report(result, result.out_dir, embed_images=False)
     assert "src='panorama_avant.png'" in html and "base64" not in html
+
+
+def test_csv_and_report_document_grid_north(result):
+    csv = (result.out_dir / "horizon_terrasse.csv").read_text(encoding="utf-8")
+    assert "NORD DU QUADRILLAGE LAMBERT-93" in csv
+    assert "meridian_convergence_deg: -1.3" in csv and "dem_cascade:" in csv
+    text = Path(result.report).read_text(encoding="utf-8")
+    assert "nord du quadrillage Lambert-93" in text and "Limites et précision" in text
+    assert "Rendu 2,5D" in text and "Copernicus DEM" in text and "Anneau intermédiaire" in text
+    assert "Marge d'occlusion" in text and "Visible (sans pondération)" in text
+    assert "œuvre dérivée" in text
+    assert result.convergence_deg["terrasse"] == pytest.approx(-1.338, abs=0.01)
+
+
+def test_default_cascade_uses_mid_dems(result):
+    roles = [r.role for r in result.rings]
+    assert roles == ["Scène (zone proche)", "Anneau intermédiaire", "Relief lointain"]
+    assert result.rings[1].resolution_m == 5.0
+
+
+def test_no_network_during_run_analysis(scene, photo, tmp_path, monkeypatch):
+    import socket
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("accès réseau interdit pendant run_analysis")
+
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    monkeypatch.setattr(socket.socket, "connect_ex", forbidden)
+    monkeypatch.setattr(socket, "create_connection", forbidden)
+    monkeypatch.setattr(socket, "getaddrinfo", forbidden)
+    vp = Viewpoint("pv", X0 + 50, Y0 + 50, sectors=(make_sector(150, 240),))
+    obj = SceneObject("o", ObjectShape.BOX, X0 + 50, Y0 + 30, 2.0, 2.0, 2.0)
+    res = run_analysis(
+        scene,
+        [vp],
+        [obj],
+        tmp_path,
+        heatmap_for="o",
+        panoramax={"pv": photo},
+        spec=PanoramaSpec(az_res_deg=1.0, el_res_deg=1.0),
+    )
+    assert res.report is not None and res.report.is_file()
+
+
+def test_panoramax_overlay_geometry(tmp_path):
+    """Cône à 190° (quadrillage) vu d'une photo de cap 180° (nord vrai) au point test :
+    le sommet de la ligne rouge tombe à la colonne de l'azimut quadrillage 190°, avec le cap
+    converti au quadrillage (180° vrai = 181,34° L93), et non à celle sans correction."""
+    from vueterrain.analysis import panoramax_control
+
+    px, py = 550_100.0, 6_237_800.0
+    dem, _ = synthetic.cone_at_distance(3000.0, 190.0, 600.0, 800.0, res=10.0, origin=(px, py))
+    W = 3600
+    path = tmp_path / "p.jpg"
+    Image.new("RGB", (W, W // 2), (0, 0, 0)).save(path)
+    ph = Panoramax360(
+        id="geo",
+        api="",
+        x=px,
+        y=py,
+        distance_m=0.0,
+        datetime=None,
+        license="CC-BY-SA-4.0",
+        license_url=None,
+        producer=None,
+        azimuth=180.0,
+        size=(W, W // 2),
+        asset_url="",
+        path=path,
+        attribution="Panoramax – CC-BY-SA 4.0",
+    )
+    chk = panoramax_control(ph, [dem], tmp_path / "out.png", camera_height_m=1.0)
+    assert chk.heading_grid_deg == pytest.approx(181.338, abs=0.01)
+    arr = np.asarray(Image.open(chk.path).convert("RGB")).astype(int)
+    red = (arr[..., 0] > 200) & (arr[..., 1] < 60) & (arr[..., 2] < 60)
+    rows = np.where(red.any(axis=0), np.argmax(red, axis=0), 10**6)
+    rows[: W // 10] = 10**6  # ignorer la légende éventuelle
+    col = int(np.argmin(rows))
+    expected = (190.0 - 181.338 + 180.0) / 360.0 * W - 0.5
+    uncorrected = (190.0 - 180.0 + 180.0) / 360.0 * W - 0.5
+    assert col == pytest.approx(expected, abs=2.0)
+    assert abs(col - uncorrected) > 10
+    assert chk.conclusive  # photo au PV, relief net (> 0,5°)
+
+
+def test_panoramax_far_photo_not_conclusive(scene, photo, tmp_path):
+    from dataclasses import replace
+
+    from vueterrain.analysis import panoramax_control
+
+    far = replace(photo, distance_m=5251.6)
+    chk = panoramax_control(far, [scene.far_dem], tmp_path / "c.jpg")
+    assert not chk.conclusive and "non concluant" in chk.verdict and "5.25 km" in chk.verdict

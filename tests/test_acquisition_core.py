@@ -21,7 +21,7 @@ from vueterrain.acquisition import (
     load_sources,
 )
 from vueterrain.acquisition.copernicus import tile_name, tiles_for_lonlat_bounds
-from vueterrain.acquisition.grid import make_grid
+from vueterrain.acquisition.grid import make_grid, reduce_max, subdivide
 from vueterrain.acquisition.http import HttpStatusError
 from vueterrain.acquisition.nodata import dilation_px, mask_coarse, mask_native
 from vueterrain.acquisition.sources import NodataRule
@@ -329,3 +329,21 @@ def test_copernicus_tile_naming_signed_floor():
     assert tile_name(5, 0) == "Copernicus_DSM_COG_10_N00_00_E005_00_DEM"
     assert tiles_for_lonlat_bounds(-1.5, 43.3, 1.2, 43.4) == [(-2, 43), (-1, 43), (0, 43), (1, 43)]
     assert tiles_for_lonlat_bounds(-0.2, -0.3, 0.2, 0.3) == [(-1, -1), (0, -1), (-1, 0), (0, 0)]
+
+
+@pytest.mark.parametrize("res,f", [(5.0, 5), (10.0, 10), (2.0, 2), (5.0, 1)])
+def test_subdivide_blocks_cover_coarse_pixels_exactly(res: float, f: int):
+    g = make_grid(Bbox(550000, 6237700, 550123, 6237871), res)
+    fine = subdivide(g, f)
+    assert fine.res == pytest.approx(res / f) and fine.shape == (g.rows * f, g.cols * f)
+    assert fine.bounds == pytest.approx(g.bounds, abs=1e-6)
+
+
+def test_reduce_max_keeps_peak_and_ignores_nan():
+    a = np.full((10, 10), 1.0, np.float32)
+    a[1, 3] = 9.0
+    a[5:, 5:] = np.nan
+    a[6, 6] = 4.0
+    out = reduce_max(a, 5)
+    assert out.shape == (2, 2) and out[0, 0] == 9.0 and out[1, 1] == 4.0 and out[0, 1] == 1.0
+    assert np.isnan(reduce_max(np.full((5, 5), np.nan, np.float32), 5)).all()

@@ -35,12 +35,12 @@ de rayons numpy/numba sur le MNS.
 | idem + cascade 5 km à 5 m puis 100 km à 50 m | **3,4–3,8 s** |
 | Horizon cascade MNT 0,5 m + 5 m + 50 m, 3600 azimuts | **1,5 s** |
 | `run_analysis` complet zone test (horizon, panoramas, images, heatmap, Panoramax, rapport) | **≈ 9–11 s** |
+| Option 1 — pyvista 0.49 hors écran | **impossible dans le conteneur** |
 
 Terrain du benchmark synthétique (`test_benchmark_400x400`) : grille 400 × 400 à 0,5 m,
 z = 3·sin(x/17)·cos(y/23) + 0,02·x (ondulations ±3 m, pente 2 %), sans sursol ni relief lointain,
 panorama 3600 × 500 **avec couleur** ; mesuré 0,6–0,9 s, garde-fou du test : **4 s** (marge ×4
 pour machine chargée ; l'ancien garde-fou de 20 s ne détectait pas une régression ×10).
-| Option 1 — pyvista 0.49 hors écran | **impossible dans le conteneur** |
 
 Option 1 : `Plotter(off_screen=True)` échoue (« bad X server connection », « Failed to load
 EGL », « libOSMesa not found ») : le conteneur n'a ni X, ni EGL, ni OSMesa, et l'installation
@@ -56,13 +56,18 @@ Option 2, numpy pur (`vueterrain.viewshed.RayMarchRenderer`, `vueterrain.horizon
 - Correction `h − d²(1−k)/(2R)` (k = 0,13, R = 6 371 km) appliquée au MNS proche aussi (gratuit).
 - FAR_HORIZON (phase 4) : sans `HorizonProfile` fourni, le même horizon progressif est lancé
   sur une **cascade de DEM** (`far_dems`, du plus fin au plus grossier, défaut
-  `[scene.far_dem]`) : chaque DEM ne sert qu'au-delà de l'emprise du précédent (et du bord de la
+  `(*scene.mid_dems, scene.far_dem)`, ADR 0006) : chaque DEM ne sert qu'au-delà de l'emprise du précédent (et du bord de la
   scène), et ne remplit que les pixels restés « ciel » ; l'occlusion est exacte car un pixel
   ciel après une couche a une élévation supérieure à tout le relief plus proche. Profondeur par
   pixel, couleur hypsométrique + ombrage + perspective aérienne plafonnée (70 %), liseré de
   crête : le relief lointain est étagé et lisible. Avec un `HorizonProfile` fourni : silhouette
   (profondeur = distance de crête). Portée = portée de chaque DEM (`reach_distance`) sauf
   `far_max_distance_m`. Avertissement si le point de vue est hors de la grille de la scène.
+  Couleur des anneaux : près de la scène (< 1 km), teinte de l'ortho (ou sa moyenne hors de
+  son emprise) + ombrage, transition linéaire vers l'hypsométrie entre 1 et 5 km (raccord
+  sans rupture de teinte scène / anneau intermédiaire).
+- Azimuts en nord du quadrillage L93 (ADR 0001, amendement) ; conversions
+  `vueterrain.viewshed.grid_to_true_azimuth` / `true_to_grid_azimuth`.
 - Classe ABOVE_GROUND si MNS − MNT > `ABOVE_GROUND_THRESHOLD_M` au point touché.
 - Rendu avec objets = rendu de référence + `composite_objects` (exact, sans re-rendu du
   terrain) ; c'est aussi la « validation par rendu complet » de la heatmap.

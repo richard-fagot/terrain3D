@@ -8,7 +8,7 @@ Légende statut : ⬜ à faire · 🟡 en cours · ✅ terminé (gate passé) ·
 | 1 | Reconnaissance des sources réelles | geodata-scout | `data/sources.json`, ADR 0002, 1 tuile/couche | sources.json + ADR + tuiles téléchargées | ✅ |
 | 2a | Moteur panorama + tests analytiques (synthétique) | viewshed-architect | `horizon/`, `viewshed/` (rendu, métriques), ADR moteur + score | 4 tests de référence §4 verts | ✅ |
 | 2b | Acquisition complète (cache, replis, trous) | acquisition-dev | `acquisition/` + tests | zone test téléchargée, trous détectés, cache efficace | ✅ |
-| 3 | Terrain 3D texturé + exports | terrain-dev | `terrain/`, `export/`, script Blender | GLB ouvert par Blender ET F3D (capture CLI) | 🟡 |
+| 3 | Terrain 3D texturé + exports | terrain-dev | `terrain/`, `export/`, script Blender | GLB ouvert par Blender ET F3D (capture CLI) | ✅ (passe de finition en cours) |
 | 4 | Horizon lointain + rendu réel + métriques + heatmap | viewshed-architect | panorama réel, CSV horizon, heatmap | panorama réel produit, horizon cohérent (Panoramax si dispo) | ✅ (passe de finition en cours) |
 | 5 | UI Streamlit + CLI | ui-dev | `app/`, `cli.py` | parcours complet sans code | ⬜ |
 | 6 | Documentation et attributions | docs-writer | README, guide, attributions | README installation en 3 commandes | ⬜ |
@@ -46,7 +46,9 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
 - Phase 2b : gate validé à la 2e revue (Lille rejoué hors ligne : sorties identiques à l'octet,
   0 tentative ; raccord LiDAR/RGE : saut max 0,18 m). Reste : Panoramax (boucle de candidats,
   option désactivée par défaut) + anneau `mid_dems` et far 100 km → passe acquisition en cours.
-- Phase 3 : texture Blender vérifiée (vue d'ensemble) ; gate en revue.
+- Phase 3 : gate validé (GeoTIFF = source à 0,000 m sur 2000 pts, GLB brut orienté et texturé,
+  maillage manifold, erreur exacte 0,498 m). Passe de finition : `vertical_error` exact, NaN +
+  décimation, tests sensibles au miroir/demi-pixel, §7.2 vs référence indépendante, perf 500 m.
 
 ## Dette reportée (mineurs de revue)
 - Phase 2b (acquisition-dev) : règle nodata différenciée (LiDAR natif : égalité exacte -9999, pas de

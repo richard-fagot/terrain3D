@@ -492,6 +492,7 @@ class RayMarchRenderer:
             z = np.nan_to_num(g.bilinear(x, y), nan=0.0)
             shade = np.nan_to_num(GridSampler(hillshade(dem, self.light)).nearest(x, y), nan=0.7)
             tint = hypsometric(z)
+            light = 0.35 + 0.65 * shade
             if ortho_mean is not None:
                 # Raccord scène / anneaux : près de la scène, teinte moyenne de l'ortho, puis
                 # transition vers l'hypsométrie entre 1 et 5 km
@@ -499,7 +500,9 @@ class RayMarchRenderer:
                 w = np.clip((hdist[rr, cc] - 1000.0) / 4000.0, 0.0, 1.0)[:, None]
                 near_tint = ortho_mean[None, :] if in_ortho is None else in_ortho
                 tint = (1 - w) * near_tint + w * tint
-            out[rr, cc] = tint * (0.35 + 0.65 * shade)[:, None]
+                # même éclairage que la scène (ortho × 0,75–1) près, puis ombrage lointain
+                light = (1 - w[:, 0]) * (0.75 + 0.25 * shade) + w[:, 0] * light
+            out[rr, cc] = tint * light[:, None]
         # Perspective aérienne : brume croissante, plafonnée pour garder le relief lointain
         d = np.where(np.isfinite(depth), depth, 0.0).astype(np.float64)
         haze = (HAZE_MAX * (1.0 - np.exp(-d / HAZE_DISTANCE_M)))[..., None]

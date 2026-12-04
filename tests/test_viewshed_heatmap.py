@@ -14,6 +14,7 @@ from vueterrain.domain import (
     ObjectShape,
     PanoramaSpec,
     SceneObject,
+    Sector,
     Viewpoint,
 )
 from vueterrain.domain.protocols import HeatmapComputer
@@ -158,3 +159,50 @@ def test_viewpoint_outside_grid_warns():
     vp = Viewpoint("P", 50.0, 0.0, ground_z=0.0)
     with pytest.warns(UserWarning, match="hors de la grille"):
         RayMarchRenderer().render(scene, vp, PanoramaSpec(az_res_deg=1.0, el_res_deg=1.0))
+
+
+def _slope_case(fn, max_slope=15.0):
+    bb = Bbox(0, 0, 40, 40)
+    dtm = synthetic.raster_from_function(bb, 0.5, fn)
+    scene = synthetic.make_scene(dtm)
+    vp = Viewpoint("P", 2.0, 2.0, ground_z=float(scene.ground_z(2.0, 2.0)))
+    renderer = RayMarchRenderer()
+    ref = renderer.render(scene, vp, PanoramaSpec(az_res_deg=1.0, el_res_deg=1.0), with_color=False)
+    res = ProjectionHeatmapComputer(renderer=renderer, n_validate=0).compute(
+        scene, SHELTER, [vp], [ref], ImpactParams(), max_slope_pct=max_slope
+    )
+    return res
+
+
+def test_slope_by_fitted_plane():
+    """Pente = plan ajusté sur l'emprise : le micro-relief ne suffit pas à exclure."""
+    # Damier ±8 cm au pas de 0,5 m : pente locale ~30 %, plan moyen horizontal
+    micro = _slope_case(
+        lambda X, Y: 0.08 * np.sign(np.sin(np.pi * X / 0.5 + 0.1) * np.sin(np.pi * Y / 0.5 + 0.1))
+    )
+    assert micro.excluded_reasons.get("pente", 0) == 0
+    steep = _slope_case(lambda X, Y: 0.20 * X)
+    assert steep.excluded_reasons.get("pente", 0) > 0.85 * steep.raster.data.size
+    assert not np.isfinite(steep.raster.data).any()  # tout est exclu (pente ou bord)
+    gentle = _slope_case(lambda X, Y: 0.10 * X + 0.0 * Y)
+    assert gentle.excluded_reasons.get("pente", 0) == 0
+
+
+def test_best_in_sector_added_when_top_is_outside():
+    """Top 5 hors secteur (tout est caché ailleurs) : la meilleure position du secteur suit."""
+    scene = synthetic.flat_scene(half_size=30.0, res=0.5)
+    vp = Viewpoint("P", 0.0, 0.0, ground_z=0.0, sectors=(Sector(170.0, 190.0, 5.0),))
+    renderer = RayMarchRenderer()
+    ref = renderer.render(scene, vp, PanoramaSpec(az_res_deg=0.5, el_res_deg=0.5), with_color=False)
+    res = ProjectionHeatmapComputer(renderer=renderer).compute(
+        scene, SHELTER, [vp], [ref], ImpactParams()
+    )
+    assert len(res.best) == 6
+    assert not any(b.in_sector for b in res.best[:5])
+    last = res.best[-1]
+    assert last.in_sector and last.validated_score is not None and last.validated_score > 0
+    assert all(b.occlusion_margin_deg is not None for b in res.best)
+    # séparation minimale de 10 m entre les positions du top 5
+    for i, a in enumerate(res.best[:5]):
+        for b in res.best[i + 1 : 5]:
+            assert math.hypot(a.x - b.x, a.y - b.y) >= 10.0

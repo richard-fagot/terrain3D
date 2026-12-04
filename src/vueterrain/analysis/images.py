@@ -219,6 +219,37 @@ def score_colormap(v: F64) -> F64:
     return np.stack([np.interp(x, stops, cols[:, i]) for i in range(3)], axis=-1)
 
 
+HATCH_PERIOD_PX = 8
+
+
+def hatch(base: F64, mask: NDArray[np.bool_]) -> F64:
+    """Rendu « exclu » : gris franc + hachures diagonales sombres (valeurs pour `mask`)."""
+    h, w = mask.shape
+    rr, cc = np.mgrid[0:h, 0:w]
+    stripe = ((rr + cc) % HATCH_PERIOD_PX) < 2
+    gray = 0.35 * base + 0.65 * 165.0
+    out = np.where(stripe[..., None], 70.0, gray)
+    return np.asarray(out[mask], dtype=np.float64)
+
+
+def _clamped_text(
+    d: ImageDraw.ImageDraw,
+    xy: tuple[float, float],
+    text: str,
+    size: tuple[int, int],
+    fill: tuple[int, int, int],
+    fnt: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+) -> None:
+    """Texte à droite du point, basculé à gauche / recalé pour rester dans l'image."""
+    x, y = xy
+    left, top, right, bottom = d.textbbox((0, 0), text, font=fnt, stroke_width=2)
+    tw, th = right - left, bottom - top
+    x = x - 10 - tw if x + 10 + tw > size[0] - 2 else x + 10
+    x = min(max(x, 2), size[0] - tw - 2)
+    y = min(max(y - th / 2, 2), size[1] - th - 4)
+    d.text((x, y), text, fill=fill, font=fnt, stroke_width=2, stroke_fill=(0, 0, 0))
+
+
 def heatmap_overlay(
     heat: Raster,
     ortho: Raster | None,
@@ -262,7 +293,7 @@ def heatmap_overlay(
     m = np.isfinite(v)
     out = base.copy()
     out[m] = (1 - alpha) * base[m] + alpha * score_colormap(v[m])
-    out[~m] = 0.8 * base[~m] + 0.2 * 90.0  # exclu : légèrement assombri, sans couleur
+    out[~m] = hatch(base, ~m)
     map_img = Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
     d = ImageDraw.Draw(map_img)
 
@@ -274,31 +305,27 @@ def heatmap_overlay(
         d.polygon(pts, outline=outline, width=width)
 
     f = font(14)
+    size = map_img.size
     if initial is not None:
         poly(initial, (255, 255, 255), 3)
         cx, cy = to_px(initial.x, initial.y)
         lab = "initial" + (f" ({initial_score:.1f})" if initial_score is not None else "")
-        d.text(
-            (cx + 10, cy - 8),
-            lab,
-            fill=(255, 255, 255),
-            font=f,
-            stroke_width=2,
-            stroke_fill=(0, 0, 0),
-        )
+        _clamped_text(d, (cx, cy), lab, size, (255, 255, 255), f)
+    # Meilleure position dans le secteur ajoutée en fin de liste (aucune dans le top N)
+    extra = (
+        best[-1]
+        if best and best[-1].in_sector and not any(b.in_sector for b in best[:-1])
+        else None
+    )
     for k, b in enumerate(best, 1):
+        sector_best = b is extra
+        colr = (255, 0, 255) if sector_best else (0, 255, 255)
         if template is not None:
-            poly(template.moved_to(b.x, b.y, base_z=0.0), (0, 255, 255), 2)
+            poly(template.moved_to(b.x, b.y, base_z=0.0), colr, 2)
         cx, cy = to_px(b.x, b.y)
         sc = b.validated_score if b.validated_score is not None else b.score
-        d.text(
-            (cx + 8, cy - 8),
-            f"{k} ({sc:.1f})",
-            fill=(0, 255, 255),
-            font=f,
-            stroke_width=2,
-            stroke_fill=(0, 0, 0),
-        )
+        lab = f"S ({sc:.1f})" if sector_best else f"{k} ({sc:.1f})"
+        _clamped_text(d, (cx, cy), lab, size, colr, f)
     for vp in viewpoints:
         cx, cy = to_px(vp.x, vp.y)
         d.polygon(
@@ -306,17 +333,10 @@ def heatmap_overlay(
             fill=(40, 90, 255),
             outline=(255, 255, 255),
         )
-        d.text(
-            (cx + 10, cy + 2),
-            vp.label or vp.id,
-            fill=(255, 255, 255),
-            font=f,
-            stroke_width=2,
-            stroke_fill=(0, 0, 0),
-        )
+        _clamped_text(d, (cx, cy + 4), vp.label or vp.id, size, (255, 255, 255), f)
 
     # Légende + marges
-    lw = 90
+    lw = 110
     mt = 26 if title else 6
     mb = 24 + 13 * len(attributions)
     img = Image.new("RGB", (w + lw + 10, h + mt + mb), (255, 255, 255))
@@ -334,10 +354,15 @@ def heatmap_overlay(
         d.line([(x0 + 20, y), (x0 + 25, y)], fill=(0, 0, 0))
         d.text((x0 + 28, y - 7), str(val), fill=(0, 0, 0), font=font(12))
     ye = y0 + bar_h + 12
-    d.rectangle((x0, ye, x0 + 20, ye + 12), fill=(150, 150, 150))
-    d.text((x0 + 26, ye - 1), "exclu", fill=(0, 0, 0), font=font(12))
-    d.text((x0, ye + 20), "0 = invisible", fill=(0, 0, 0), font=font(10))
-    d.text((x0, ye + 34), "100 = max", fill=(0, 0, 0), font=font(10))
+    sw = np.full((16, 24, 3), 200.0)
+    sw_img = hatch(sw, np.ones((16, 24), bool)).reshape(16, 24, 3)
+    img.paste(Image.fromarray(sw_img.astype(np.uint8)), (x0, ye))
+    d.text((x0 + 28, ye), "exclu", fill=(0, 0, 0), font=font(12))
+    d.text((x0, ye + 22), "0 = invisible", fill=(0, 0, 0), font=font(10))
+    d.text((x0, ye + 34), "ou hors secteur", fill=(0, 0, 0), font=font(10))
+    d.text((x0, ye + 50), "1-5 : top 5", fill=(0, 150, 150), font=font(10))
+    d.text((x0, ye + 62), "S : meilleure", fill=(200, 0, 200), font=font(10))
+    d.text((x0, ye + 74), "dans le secteur", fill=(200, 0, 200), font=font(10))
     # barre d'échelle
     sb = 10 ** math.floor(math.log10(bb.width / 4))
     sb_px = sb / px_m

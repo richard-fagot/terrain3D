@@ -14,14 +14,22 @@ from vueterrain.acquisition.geoplateforme import (
     GeoplateformeElevationProvider,
     GeoplateformeOrthoProvider,
 )
-from vueterrain.acquisition.http import AcquisitionError, HttpClient, default_client
+from vueterrain.acquisition.http import (
+    AcquisitionError,
+    HttpClient,
+    NetworkUnavailableError,
+    default_client,
+)
 from vueterrain.acquisition.panoramax import Panoramax360, find_nearest_360
 from vueterrain.acquisition.sources import Sources, load_sources
 from vueterrain.domain import Bbox, LocalFrame, Raster, SurfaceKind, TerrainScene
 
 ProgressCallback = Callable[[str, float], None]
 
-DEFAULT_FAR_RADIUS_M = 50_000.0
+DEFAULT_FAR_RADIUS_M = 100_000.0
+FAR_FINE_LIMIT_M = 50_000.0  # au-delà, pas de 50 m au lieu de 25 m
+DEFAULT_MID_RADIUS_M = 2_000.0
+DEFAULT_MID_RESOLUTION = 5.0
 MAX_FILL_FRACTION = 0.5  # au-delà, on ne comble pas : la scène serait fictive
 
 
@@ -74,6 +82,9 @@ def acquire(
     with_ortho: bool = True,
     with_panoramax: bool = False,
     panoramax_radius_m: float = 10_000.0,
+    mid_radius_m: float = DEFAULT_MID_RADIUS_M,
+    mid_resolution: float = DEFAULT_MID_RESOLUTION,
+    mid_surface: str = "dsm",
     sources: Sources | None = None,
     client: HttpClient | None = None,
     cache: DiskCache | None = None,
@@ -98,8 +109,8 @@ def acquire(
     if progress:
         progress("démarrage", 0.0)
     res = resolution or sources.need("dtm_near").native_res
-    dtm = elev.get_elevation(bbox, res, SurfaceKind.DTM, step("MNT", 0.0, 0.3))
-    dsm = elev.get_elevation(bbox, res, SurfaceKind.DSM, step("MNS", 0.3, 0.55))
+    dtm = elev.get_elevation(bbox, res, SurfaceKind.DTM, step("MNT", 0.0, 0.25))
+    dsm = elev.get_elevation(bbox, res, SurfaceKind.DSM, step("MNS", 0.25, 0.45))
     for r in (dtm, dsm):
         for p in r.provenance:
             if p.fallback_used:
@@ -108,12 +119,34 @@ def acquire(
     dsm = _complete(dsm, "MNS", warnings)
     # MNS < MNT n'a pas de sens physique : le MNH est borné à 0 par le domaine ; on laisse tel quel
     if progress:
-        progress("MNS", 0.55)
+        progress("MNS", 0.45)
 
     ortho_r: Raster | None = None
     if with_ortho:
-        ortho_r = ortho.get_ortho(bbox, ortho_resolution, step("ortho", 0.55, 0.75))
+        ortho_r = ortho.get_ortho(bbox, ortho_resolution, step("ortho", 0.45, 0.55))
         warnings.extend(n for p in ortho_r.provenance if p.fallback_used for n in p.notes[-1:])
+
+    mid: tuple[Raster, ...] = ()
+    if mid_radius_m > 0:
+        try:
+            m = elev.get_mid_dem(
+                bbox.buffer(mid_radius_m),
+                mid_resolution,
+                mid_surface,
+                step("relief intermédiaire", 0.55, 0.75),
+            )
+        except AcquisitionError as e:
+            warnings.append(f"relief intermédiaire indisponible : {e}")
+        else:
+            m = _complete(m, "relief intermédiaire", warnings)
+            mid = (m,)
+            notes = [n for p in m.provenance for n in p.notes]
+            if any("sursol inconnu" in n for n in notes) and mid_surface == "dsm":
+                warnings.append(
+                    "anneau intermédiaire sans sursol (MNS LiDAR HD absent ou partiel : "
+                    "sol nu RGE ALTI dans les trous, pas de haies ni de bois)"
+                )
+            warnings.extend(n for p in m.provenance if p.fallback_used for n in p.notes[-1:])
 
     far_r: Raster | None = None
     if far_radius_m > 0:
@@ -127,7 +160,8 @@ def acquire(
                 fb.crs,
             )
         try:
-            far_r = elev.get_far_dem(fb, far_resolution, step("relief lointain", 0.75, 0.95))
+            far_res = far_resolution or (25.0 if far_radius_m <= FAR_FINE_LIMIT_M else 50.0)
+            far_r = elev.get_far_dem(fb, far_res, step("relief lointain", 0.75, 0.95))
         except AcquisitionError as e:
             warnings.append(f"relief lointain indisponible : {e}")
         else:
@@ -146,6 +180,9 @@ def acquire(
                     sources=sources,
                     warnings=warnings,
                 )
+            except NetworkUnavailableError as e:
+                warnings.append(f"Panoramax : {e}")
+                break  # réseau absent : inutile de réessayer pour les autres points de vue
             except AcquisitionError as e:
                 pano[i] = None
                 warnings.append(f"Panoramax : {e}")
@@ -155,7 +192,7 @@ def acquire(
     zmin = float(np.nanmin(zdata)) if not np.isnan(zdata).all() else 0.0
     frame = LocalFrame.from_bbox(bbox, origin_z=float(np.floor(zmin)))
     scene = TerrainScene(
-        bbox, dtm, dsm, frame, far_dem=far_r, ortho=ortho_r, warnings=tuple(warnings)
+        bbox, dtm, dsm, frame, far_dem=far_r, ortho=ortho_r, mid_dems=mid, warnings=tuple(warnings)
     )
     if progress:
         progress("terminé", 1.0)

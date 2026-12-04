@@ -18,7 +18,13 @@ from numpy.typing import NDArray
 from vueterrain.acquisition.blend import fill_with_blend, needed_mask
 from vueterrain.acquisition.cache import DiskCache
 from vueterrain.acquisition.copernicus import CopernicusProvider, DatasetOpener
-from vueterrain.acquisition.grid import Grid, make_grid, resample_bilinear
+from vueterrain.acquisition.grid import (
+    Grid,
+    make_grid,
+    reduce_max,
+    resample_bilinear,
+    subdivide,
+)
 from vueterrain.acquisition.http import AcquisitionError, HttpClient, default_client
 from vueterrain.acquisition.nodata import dilation_px, mask_coarse, mask_native
 from vueterrain.acquisition.sources import Need, Sources, load_sources
@@ -300,10 +306,52 @@ class GeoplateformeElevationProvider:
             replace(rprov, nodata_fraction=remaining, notes=rprov.notes + (note,)),
         ]
 
+    def _lidar_max(
+        self, need_name: str, grid: Grid, factor: int, progress: ProgressFn | None
+    ) -> tuple[NDArray[np.float32] | None, Provenance]:
+        """LiDAR sur `grid` ; si `factor` > 1, téléchargé à `grid.res / factor` puis réduit par
+        MAXIMUM de blocs (le WMS moyenne la canopée : −35 % de hauteur à 5 m, ADR 0006)."""
+        if factor <= 1:
+            return self._lidar(need_name, grid, progress)
+        fine, prov = self._lidar(need_name, subdivide(grid, factor), progress)
+        if fine is None:
+            return None, prov
+        out = reduce_max(fine, factor)
+        note = (
+            f"téléchargé à {grid.res / factor:g} m puis réduit à {grid.res:g} m par maximum de "
+            f"blocs {factor}x{factor} (conserve la canopée pour l'occlusion)"
+        )
+        return out, replace(
+            prov, nodata_fraction=float(np.isnan(out).mean()), notes=prov.notes + (note,)
+        )
+
+    def get_mid_dem(
+        self,
+        bbox: Bbox,
+        resolution: float = 5.0,
+        surface: str = "dsm",
+        progress: ProgressFn | None = None,
+        fine_resolution: float = 1.0,
+    ) -> Raster:
+        """DEM intermédiaire (anneau 0,1–quelques km) sur la grille alignée de `bbox`.
+
+        `surface="dsm"` : MNS LiDAR HD (haies, bois), trous comblés par RGE ALTI (sol nu, signalé).
+        Hors couverture LiDAR : RGE ALTI entier (« sursol inconnu »). `"dtm"` : MNT.
+        """
+        if surface not in ("dsm", "dtm"):
+            raise ValueError("surface doit valoir 'dsm' ou 'dtm'")
+        grid = make_grid(bbox, resolution)
+        if surface == "dtm":
+            data, provs = self._dtm(grid, progress)
+        else:
+            factor = max(1, int(round(resolution / fine_resolution)))
+            data, provs = self._dsm(grid, progress, factor)
+        return Raster(data, grid.transform, self._crs("dtm_near"), tuple(provs))
+
     def _dsm(
-        self, grid: Grid, progress: ProgressFn | None
+        self, grid: Grid, progress: ProgressFn | None, factor: int = 1
     ) -> tuple[NDArray[np.float32], list[Provenance]]:
-        dsm, sprov = self._lidar("dsm_near", grid, progress)
+        dsm, sprov = self._lidar_max("dsm_near", grid, factor, progress)
         if dsm is not None and sprov.nodata_fraction == 0.0:
             return dsm, [sprov]
         dtm, dprovs = self._dtm(grid, progress)

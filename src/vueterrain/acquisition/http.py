@@ -40,6 +40,10 @@ class AcquisitionError(RuntimeError):
     """Erreur générique d'acquisition (réseau, service, données)."""
 
 
+class NetworkUnavailableError(AcquisitionError):
+    """Toutes les tentatives ont échoué par erreur de transport (réseau absent, DNS, timeout)."""
+
+
 class HostNotAllowedError(AcquisitionError):
     """Requête vers un hôte absent de `ALLOWED_HOSTS`."""
 
@@ -155,6 +159,7 @@ class HttpClient:
         `ok_statuses` : codes 4xx à renvoyer tels quels (ex. 404 d'une dalle absente).
         """
         last: str = ""
+        transport_failure = False
         for attempt in range(self.max_retries + 1):
             if attempt:
                 self._sleep(self.backoff_s * 2 ** (attempt - 1))
@@ -186,8 +191,10 @@ class HttpClient:
                     raise AcquisitionError(f"trop de redirections pour {url}")
             except httpx.TransportError as e:
                 last = f"{type(e).__name__}: {e}"
+                transport_failure = True
                 continue
             assert resp is not None
+            transport_failure = False
             if resp.status_code == 429 or resp.status_code >= 500:
                 last = f"HTTP {resp.status_code}"
                 retry_after = resp.headers.get("retry-after", "")
@@ -208,7 +215,7 @@ class HttpClient:
                         f"{parse_service_exception(resp.text)}"
                     )
             return resp
-        raise AcquisitionError(
+        raise (NetworkUnavailableError if transport_failure else AcquisitionError)(
             f"échec de {method} {url} après {self.max_retries + 1} tentatives ({last})"
         )
 

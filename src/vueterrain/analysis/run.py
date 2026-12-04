@@ -53,9 +53,16 @@ from vueterrain.horizon import (
     GridSampler,
     combined_horizon,
     horizon_to_png,
+    reach_distance,
     write_horizon_csv,
 )
-from vueterrain.viewshed import PanoramaImpactEvaluator, ProjectionHeatmapComputer, RayMarchRenderer
+from vueterrain.viewshed import (
+    PanoramaImpactEvaluator,
+    ProjectionHeatmapComputer,
+    RayMarchRenderer,
+    in_sector_xy,
+    meridian_convergence_deg,
+)
 from vueterrain.viewshed.render import place_object
 
 if TYPE_CHECKING:
@@ -72,6 +79,38 @@ def make_sector(
     """
     p = params or ImpactParams()
     return Sector(float(az_start), float(az_end), p.sector_falloff_deg, label)
+
+
+@dataclass(frozen=True, slots=True)
+class RingInfo:
+    """Anneau de rendu : rôle, résolution, nature de surface (MNS/MNT) et sources."""
+
+    role: str
+    resolution_m: float
+    surface: str  # "MNS (sursol inclus)", "MNT (sol nu)", "mixte"
+    sources: str
+    extent_m: float  # portée depuis le premier point de vue (m)
+
+
+def surface_kind(r: Raster) -> str:
+    """Nature de la surface d'après la provenance : MNS (sursol) ou MNT (sol nu)."""
+    kinds = set()
+    for p in r.provenance:
+        txt = f"{p.source} {p.layer} {' '.join(p.notes)}".upper()
+        if "COPERNICUS" in txt or "MNS" in txt or "DSM" in txt or "SURFACE" in txt:
+            kinds.add("MNS")
+        else:
+            kinds.add("MNT")
+    if kinds == {"MNS"}:
+        return "MNS (sursol inclus)"
+    if kinds == {"MNT"} or not kinds:
+        return "MNT (sol nu)"
+    return "mixte : MNT, complété par un MNS (Copernicus) dans les trous"
+
+
+def ring_info(role: str, r: Raster, x: float, y: float) -> RingInfo:
+    srcs = "; ".join(dict.fromkeys(f"{p.source} [{p.layer}]" for p in r.provenance)) or "?"
+    return RingInfo(role, r.res, surface_kind(r), srcs, reach_distance(r.bbox, x, y))
 
 
 @dataclass(slots=True)
@@ -104,6 +143,15 @@ class AnalysisResult:
     notes: list[str] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
     report: Path | None = None
+    convergence_deg: dict[str, float] = field(default_factory=dict)  # γ par point de vue
+    rings: list[RingInfo] = field(default_factory=list)  # anneaux de rendu (scène + cascade)
+    horizon_cascade: str = ""
+    # Détails du top N de la heatmap (alignés sur `heatmap.best`) : visibilité sans
+    # pondération, angle solide brut max sur les PV
+    heatmap_best_details: list[dict[str, float | bool]] = field(default_factory=list)
+    heatmap_in_sector_count: int = 0  # positions candidates (non exclues) dans un secteur
+    heatmap_zero_in_sector: int = 0  # dont score estimé nul
+    heatmap_initial_in_sector: bool | None = None
 
     def metrics_for(self, object_id: str) -> list[ObjectMetrics]:
         return [m for m in self.metrics if m.object_id == object_id]
@@ -172,6 +220,8 @@ def run_analysis(
     heatmap_step_m: float = 1.0,
     max_slope_pct: float = 15.0,
     camera_height_m: float = 2.0,
+    heatmap_min_separation_m: float = 10.0,
+    panoramax_max_distance_m: float = 1_000.0,
     write_report: bool = True,
     embed_images: bool = True,
 ) -> AnalysisResult:
@@ -181,7 +231,9 @@ def run_analysis(
       `SceneObject` gabarit.
     * `panoramax` : {id de point de vue: photo ou None} (None = pas de contrôle demandé).
     * `far_dems` : cascade de DEM lointains (du plus fin au plus grossier) ; défaut
-      `[scene.far_dem]`.
+      `(*scene.mid_dems, scene.far_dem)`.
+    * Azimuts : nord du quadrillage Lambert-93 ; la convergence γ de chaque point de vue est
+      fournie (`AnalysisResult.convergence_deg`, azimut vrai = azimut L93 + γ).
     * `progress(étape, fraction 0..1)`.
     """
     t_all = time.perf_counter()
@@ -196,7 +248,7 @@ def run_analysis(
         if progress:
             progress(step, min(max(frac, 0.0), 1.0))
 
-    extra = [(f"Relief intermédiaire ({d.res:g} m)", d) for d in dems if d is not scene.far_dem]
+    extra = [(f"Anneau intermédiaire ({d.res:g} m)", d) for d in dems if d is not scene.far_dem]
     provenance = scene_provenance(scene, extra)
     attrib = attributions_for((p for _, p in provenance))
     vps, msgs = place_viewpoints(scene, viewpoints, dems)
@@ -204,23 +256,47 @@ def run_analysis(
     res = AnalysisResult(out, vps, objs, params, provenance=provenance, attributions=attrib)
     res.warnings.extend(scene.warnings)
     res.warnings.extend(msgs)
+    if vps:
+        x0, y0 = vps[0].x, vps[0].y
+        res.rings.append(
+            RingInfo(
+                "Scène (zone proche)",
+                scene.dsm.res,
+                "MNS (sursol inclus) ; objets posés sur le MNT",
+                "; ".join(dict.fromkeys(f"{p.source} [{p.layer}]" for p in scene.dsm.provenance))
+                or "?",
+                reach_distance(scene.dsm.bbox, x0, y0),
+            )
+        )
+        for d in dems:
+            role = "Relief lointain" if d is scene.far_dem else "Anneau intermédiaire"
+            res.rings.append(ring_info(role, d, x0, y0))
+    hz_desc = " -> ".join(
+        [f"MNT scène {scene.dtm.res:g} m"] + [f"{d.res:g} m ({surface_kind(d)})" for d in dems]
+    )
+    res.horizon_cascade = hz_desc
     multi = len(vps) > 1
     n_steps = len(vps) + (1 if heatmap_for is not None else 0) + 1
 
     for k, vp in enumerate(vps):
         sfx = f"_{vp.id}" if multi else ""
         base = k / n_steps
-        # Horizon du relief nu : MNT de la scène puis cascade lointaine
+        # Horizon : MNT de la scène puis cascade (*mid_dems, far_dem)
         t0 = time.perf_counter()
         report_progress(f"horizon {vp.id}", base)
         hz_dems = [scene.dtm, *dems]
         horizon = combined_horizon(hz_dems, vp, spec.az_res_deg)
         hz_prov = [p for r in hz_dems for p in r.provenance]
+        gamma = meridian_convergence_deg(vp.x, vp.y)
+        res.convergence_deg[vp.id] = gamma
         res.files[f"horizon_csv:{vp.id}"] = write_horizon_csv(
-            horizon, out / f"horizon_{vp.id}.csv", hz_prov, vp, attrib
+            horizon, out / f"horizon_{vp.id}.csv", hz_prov, vp, attrib, gamma, hz_desc
         )
         res.files[f"horizon_png:{vp.id}"] = horizon_to_png(
-            horizon, out / f"horizon_{vp.id}.png", attributions=attrib
+            horizon,
+            out / f"horizon_{vp.id}.png",
+            attributions=attrib,
+            note=f"γ = {gamma:+.2f}° (az. vrai = az. + γ)",
         )
         res.timings[f"horizon:{vp.id}"] = time.perf_counter() - t0
 
@@ -242,7 +318,10 @@ def run_analysis(
 
         t0 = time.perf_counter()
         report_progress(f"images {vp.id}", base + 0.6 / n_steps)
-        title = f"PV {vp.label or vp.id} – œil {vp.eye_z:.2f} m NGF"
+        title = (
+            f"PV {vp.label or vp.id} – œil {vp.eye_z:.2f} m NGF – azimuts : nord du quadrillage "
+            f"L93 (az. vrai = az. {gamma:+.2f}°)"
+        )
         files = {
             "panorama_avant": panorama_image(ref, f"{title} – référence", attrib),
             "panorama_apres": panorama_image(after, f"{title} – avec objets", attrib),
@@ -287,7 +366,9 @@ def run_analysis(
         report_progress("carte de chaleur", len(vps) / n_steps)
         template = place_object(scene, template)
         refs = [res.per_viewpoint[v.id].reference for v in vps]
-        hm = ProjectionHeatmapComputer(renderer=renderer, evaluator=evaluator).compute(
+        hm = ProjectionHeatmapComputer(
+            renderer=renderer, evaluator=evaluator, min_separation_m=heatmap_min_separation_m
+        ).compute(
             scene,
             template,
             vps,
@@ -304,6 +385,23 @@ def run_analysis(
             init += v.weight * evaluator.evaluate(r, b, [template], v, params)[0].score
         res.heatmap_initial_score = init / wsum if wsum > 0 else 0.0
         res.heatmap, res.heatmap_object = hm, template
+        res.heatmap_initial_in_sector = bool(
+            in_sector_xy(np.array([template.x]), np.array([template.y]), vps)[0]
+        )
+        X, Y = hm.raster.cell_centers()
+        valid = np.isfinite(hm.raster.data)
+        sect = in_sector_xy(X, Y, vps) & valid
+        res.heatmap_in_sector_count = int(sect.sum())
+        res.heatmap_zero_in_sector = int((sect & (np.nan_to_num(hm.raster.data) < 0.005)).sum())
+        for cand in hm.best:
+            obj = template.moved_to(cand.x, cand.y, base_z=scene.ground_z(cand.x, cand.y))
+            vis, sr = False, 0.0
+            for v, rb in zip(vps, refs, strict=True):
+                buf = renderer.composite_objects(rb, scene, v, [obj], with_color=False)
+                m = evaluator.evaluate(rb, buf, [obj], v, params)[0]
+                vis |= m.visible
+                sr = max(sr, m.solid_angle_sr)
+            res.heatmap_best_details.append({"visible": vis, "solid_angle_sr": sr})
         oid = template.id
         tags = {
             "VUETERRAIN_CONTENT": f"score d'impact 0-100 de l'objet {oid} ; NaN = exclu",
@@ -353,6 +451,7 @@ def run_analysis(
                     out / f"panoramax_controle{sfx}.jpg",
                     viewpoint_id=vp.id,
                     camera_height_m=camera_height_m,
+                    max_conclusive_distance_m=panoramax_max_distance_m,
                 )
             except (OSError, ValueError) as e:
                 res.warnings.append(f"Panoramax : contrôle impossible pour {vp.id} : {e}")
