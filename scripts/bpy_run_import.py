@@ -1,4 +1,5 @@
-import runpy, sys
+import runpy
+import sys
 
 folder = sys.argv[1]
 extra = sys.argv[2:]
