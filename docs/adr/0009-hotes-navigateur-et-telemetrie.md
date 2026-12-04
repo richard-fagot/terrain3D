@@ -28,3 +28,14 @@ réseau du code Python. L'interface Streamlit ajoute deux sources d'appels côt�
 - Hors ligne, la carte ne s'affiche pas (les CDN sont nécessaires) ; la CLI reste utilisable.
 - Vérification visuelle de la carte faite en navigateur headless (Playwright) après ouverture des
   trois CDN dans l'environnement cloud de développement.
+
+## Addendum — checkip.amazonaws.com (gate 5)
+En mode headless, `streamlit.web.bootstrap._print_url` appelle `net_util.get_external_ip()` pour
+afficher une « External URL » : requête vers `checkip.amazonaws.com` (hôte hors liste autorisée).
+Décision : `browser.serverAddress = "localhost"` dans `.streamlit/config.toml`. Streamlit n'affiche
+alors que `URL: http://localhost:<port>` et ne cherche plus l'IP externe ; le contrôle d'origine
+(CORS/WebSocket) teste `localhost` en premier, donc l'accès local n'est pas affecté.
+Vérification : lancement headless (`--server.port 8601`) avec `net_util._make_blocking_http_get`
+espionné : aucun appel (contre deux appels, HTTP puis HTTPS, sans ce réglage) ; page et
+`/_stcore/health` répondent en local. Pour accéder depuis une autre machine, passer
+`--browser.serverAddress <hôte>` (l'IP externe n'est alors toujours pas interrogée).

@@ -167,6 +167,26 @@ def test_run_then_analyze_uses_scene_cache(
     assert rc == 0 and fake.calls == 1
 
 
+def test_run_prints_each_warning_once(
+    tmp_path: Path, fake: FakeAcquire, capsys: pytest.CaptureFixture[str]
+) -> None:
+    f = _session_file(tmp_path)
+    rc = cli.main(["run", "--session", str(f), "--out", str(tmp_path / "run")])
+    assert rc == 0
+    err = capsys.readouterr().err
+    warns = [ln for ln in err.splitlines() if "avertissement :" in ln]
+    assert warns and len(warns) == len(set(warns))
+
+
+def test_surface_error_before_progress_and_output_dir(
+    tmp_path: Path, fake: FakeAcquire, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "nouveau"
+    rc = cli.main(["generate", "--bbox", "550000,6237700,551000,6238700", "--out", str(out)])
+    assert rc != 0 and not out.exists()
+    assert "%]" not in capsys.readouterr().err and fake.calls == 0
+
+
 def test_analyze_errors(
     tmp_path: Path, fake: FakeAcquire, capsys: pytest.CaptureFixture[str]
 ) -> None:

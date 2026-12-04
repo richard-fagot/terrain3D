@@ -167,15 +167,17 @@ def _options(args: argparse.Namespace) -> pl.PipelineOptions:
 # ---------------------------------------------------------------------------------------------
 # Sous-commandes
 # ---------------------------------------------------------------------------------------------
-def _print_generation(gen: pl.GenerationResult) -> None:
+def _print_generation(gen: pl.GenerationResult) -> list[str]:
+    """Affiche le résultat ; retourne les avertissements affichés (pour éviter les doublons)."""
     print(f"Terrain généré dans {gen.out_dir} ({'scène en cache' if gen.from_cache else 'acquis'})")
     for name, p in sorted(gen.files.items()):
         print(f"  {name}: {p}")
     for w in gen.warnings:
         print(f"  avertissement : {w}", file=sys.stderr)
+    return list(gen.warnings)
 
 
-def _print_analysis(res: Any) -> None:
+def _print_analysis(res: Any, already: Sequence[str] = ()) -> None:
     print(f"Analyse dans {res.out_dir}")
     for m in res.metrics:
         print(
@@ -193,8 +195,9 @@ def _print_analysis(res: Any) -> None:
         print(f"  rapport : {res.report}")
     for key, p in sorted(res.files.items()):
         print(f"  {key}: {p}")
-    for w in [*res.warnings, *res.notes]:
-        print(f"  avertissement : {w}", file=sys.stderr)
+    for w in dict.fromkeys([*res.warnings, *res.notes]):
+        if w not in already:
+            print(f"  avertissement : {w}", file=sys.stderr)
 
 
 def cmd_generate(args: argparse.Namespace) -> int:
@@ -233,8 +236,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         with_panoramax=args.panoramax,
         options=_options(args),
     )
-    _print_generation(gen)
-    _print_analysis(res)
+    shown = _print_generation(gen)
+    _print_analysis(res, shown)
     return EXIT_OK
 
 

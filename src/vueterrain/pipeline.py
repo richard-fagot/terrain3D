@@ -5,9 +5,9 @@ Aucune logique métier ici : on enchaîne `acquisition.acquire`, `export.export_
 
 * la limite de surface (défaut 500 m × 500 m, réglable) et son message explicatif ;
 * la conversion WGS84 <-> Lambert-93 (pyproj) ;
-* un cache de scène sur disque (`scene_cache.pkl` dans le dossier de sortie) pour relancer
-  l'analyse sans retélécharger (le cache HTTP de `acquisition/` rend de toute façon le
-  second `acquire` rapide) ;
+* un cache de scène sur disque (`scene_cache.npz`, sans pickle, ADR 0010, dans le dossier de
+  sortie) pour relancer l'analyse sans retélécharger (le cache HTTP de `acquisition/` rend de
+  toute façon le second `acquire` rapide) ;
 * des constructeurs de points de vue / secteurs (nord vrai -> nord du quadrillage L93) ;
 * des aides d'affichage cartographique (cône de secteur, heatmap en RGBA WGS84) ;
 * l'injection de dépendances : `acquire_fn`, `export_fn`, `analysis_fn`, `find_360_fn`
@@ -22,10 +22,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import pickle
 import zipfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +44,10 @@ from vueterrain.domain import (
     DEFAULT_CRS,
     EYE_HEIGHT_SEATED,
     Bbox,
+    GeoTransform,
     ImpactParams,
+    LocalFrame,
+    Provenance,
     Raster,
     SceneObject,
     Sector,
@@ -60,8 +62,8 @@ DEFAULT_MAX_SIDE_M = 500.0
 DEFAULT_FAR_RESOLUTION_M: float | None = (
     None  # None : choix de acquire() (25 m <= 50 km, sinon 50 m)
 )
-CACHE_VERSION = 1
-SCENE_CACHE_NAME = "scene_cache.pkl"
+CACHE_VERSION = 2
+SCENE_CACHE_NAME = "scene_cache.npz"
 SESSION_NAME = "session.json"
 WGS84 = "EPSG:4326"
 
@@ -102,15 +104,15 @@ def mesh_settings(bbox: Bbox, options: PipelineOptions) -> tuple[float, float]:
 def estimate_duration_s(bbox: Bbox, options: PipelineOptions | None = None) -> tuple[float, float]:
     """Durée approximative (secondes) de la génération : (à chaud, à froid).
 
-    Mesures de l'orchestrateur : maillage 500 × 500 m = 46 s (erreur 0,5 m) ou 26 s (1,0 m) ;
-    acquisition à froid ≈ 24 s sur 200 m (dont 18 s d'anneau intermédiaire), 0,5 s à chaud.
+    Mesures (gate 5) pour 200 × 200 m : ≈ 3 s à chaud, ≈ 66 s à froid (dont ≈ 54 s d'anneau
+    intermédiaire de 2 km) ; maillage 500 × 500 m = 46 s (erreur 0,5 m) ou 26 s (1,0 m).
     """
     opt = options or PipelineOptions()
     _, err = mesh_settings(bbox, opt)
     k = bbox.area / 250_000.0
-    mesh = max((46.0 if err < 1.0 else 26.0) * k, 2.0)
-    ring = 0.0 if opt.mid_radius_m == 0 else 18.0
-    cold = 6.0 + ring + 10.0 * k
+    mesh = max((46.0 if err < 1.0 else 26.0) * k**1.6, 2.0)
+    ring = 0.0 if opt.mid_radius_m == 0 else 54.0
+    cold = 8.0 + ring + 10.0 * k
     return mesh + 1.0, mesh + cold
 
 
@@ -157,6 +159,10 @@ class PipelineOptions:
     max_error_m: float | None = None
     near_radius_m: float | None = None
     mid_radius_m: float | None = None  # None : défaut d'acquire() (2 km) ; 0 désactive l'anneau
+    mid_resolution_m: float | None = None  # None : défaut d'acquire()
+    mid_surface: str | None = None  # None : défaut d'acquire() ("dsm")
+    resolution_m: float | None = None  # résolution MNT/MNS ; None : native IGN
+    ortho_resolution_m: float | None = None  # None : native IGN
 
 
 # ---------------------------------------------------------------------------------------------
@@ -337,35 +343,102 @@ def scene_key(session: Session, options: PipelineOptions) -> str:
             options.far_radius_m,
             options.far_resolution_m,
             options.with_ortho,
+            options.mid_radius_m,
+            options.mid_resolution_m,
+            options.mid_surface,
+            options.resolution_m,
+            options.ortho_resolution_m,
         ]
     )
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
+def _raster_meta(r: Raster) -> dict[str, Any]:
+    t = r.transform
+    return {
+        "x0": t.x0,
+        "y0": t.y0,
+        "res": t.res,
+        "crs": r.crs,
+        "provenance": [asdict(p) for p in r.provenance],
+    }
+
+
+def _raster_from(meta: Mapping[str, Any], data: NDArray[np.generic]) -> Raster:
+    provs = tuple(
+        Provenance(**{**p, "notes": tuple(p.get("notes", ()))}) for p in meta["provenance"]
+    )
+    t = GeoTransform(float(meta["x0"]), float(meta["y0"]), float(meta["res"]))
+    return Raster(data, t, str(meta["crs"]), provs)
+
+
 def save_scene_cache(scene: TerrainScene, out_dir: str | Path, key: str) -> Path:
-    # pickle : cache local écrit et relu par cet outil uniquement (jamais d'import externe)
+    """Écrit la scène en `.npz` (tableaux) + métadonnées JSON embarquées, sans pickle (ADR 0010)."""
     p = Path(out_dir) / SCENE_CACHE_NAME
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
+    arrays: dict[str, NDArray[np.generic]] = {"dtm": scene.dtm.data, "dsm": scene.dsm.data}
+    meta: dict[str, Any] = {
+        "version": CACHE_VERSION,
+        "key": key,
+        "bbox": asdict(scene.bbox),
+        "frame": asdict(scene.frame),
+        "dtm": _raster_meta(scene.dtm),
+        "dsm": _raster_meta(scene.dsm),
+        "far_dem": None,
+        "ortho": None,
+        "mid_dems": [],
+        "warnings": list(scene.warnings),
+    }
+    if scene.far_dem is not None:
+        arrays["far_dem"] = scene.far_dem.data
+        meta["far_dem"] = _raster_meta(scene.far_dem)
+    if scene.ortho is not None:
+        arrays["ortho"] = scene.ortho.data
+        meta["ortho"] = _raster_meta(scene.ortho)
+    for i, m in enumerate(scene.mid_dems):
+        arrays[f"mid_{i}"] = m.data
+        meta["mid_dems"].append(_raster_meta(m))
+    blob = np.frombuffer(json.dumps(meta, ensure_ascii=False).encode("utf-8"), dtype=np.uint8)
+    tmp = p.with_name(p.name + ".tmp")
     with tmp.open("wb") as f:
-        pickle.dump({"version": CACHE_VERSION, "key": key, "scene": scene}, f, protocol=4)
+        np.savez(f, **{**arrays, "meta": blob})  # type: ignore[arg-type]
     tmp.replace(p)
     return p
 
 
 def load_scene_cache(out_dir: str | Path, key: str) -> TerrainScene | None:
+    """Relit la scène du cache `.npz` ; None si absent, périmé, invalide ou d'une autre clé.
+
+    Jamais de désérialisation d'objets (`allow_pickle=False`) : un fichier piégé n'est pas exécuté.
+    """
     p = Path(out_dir) / SCENE_CACHE_NAME
     if not p.is_file():
         return None
     try:
-        with p.open("rb") as f:
-            d = pickle.load(f)  # noqa: S301
-        if d.get("version") == CACHE_VERSION and d.get("key") == key:
-            scene = d["scene"]
-            return scene if isinstance(scene, TerrainScene) else None
-    except Exception:  # cache illisible ou périmé : on retélécharge
+        with np.load(p, allow_pickle=False) as z:
+            meta = json.loads(bytes(z["meta"]).decode("utf-8"))
+            if meta.get("version") != CACHE_VERSION or meta.get("key") != key:
+                return None
+
+            def raster(name: str, m: Mapping[str, Any] | None) -> Raster | None:
+                return None if m is None else _raster_from(m, z[name])
+
+            dtm = raster("dtm", meta["dtm"])
+            dsm = raster("dsm", meta["dsm"])
+            assert dtm is not None and dsm is not None
+            mids = tuple(_raster_from(m, z[f"mid_{i}"]) for i, m in enumerate(meta["mid_dems"]))
+            return TerrainScene(
+                Bbox(**meta["bbox"]),
+                dtm,
+                dsm,
+                LocalFrame(**meta["frame"]),
+                far_dem=raster("far_dem", meta["far_dem"]),
+                ortho=raster("ortho", meta["ortho"]),
+                mid_dems=mids,
+                warnings=tuple(meta["warnings"]),
+            )
+    except Exception:  # cache illisible, périmé ou piégé (pickle refusé) : on retélécharge
         return None
-    return None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -446,6 +519,14 @@ def acquire_scene_for(
         kwargs["far_resolution"] = opt.far_resolution_m
     if opt.mid_radius_m is not None:
         kwargs["mid_radius_m"] = opt.mid_radius_m
+    for name, val in (
+        ("mid_resolution", opt.mid_resolution_m),
+        ("mid_surface", opt.mid_surface),
+        ("resolution", opt.resolution_m),
+        ("ortho_resolution", opt.ortho_resolution_m),
+    ):
+        if val is not None:
+            kwargs[name] = val
     if with_panoramax:
         kwargs["with_panoramax"] = True
     acq = fn(
@@ -475,13 +556,13 @@ def generate_terrain(
     `scene` : scène déjà en mémoire (évite l'acquisition). Écrit aussi `session.json`.
     """
     opt = options or PipelineOptions()
+    check_surface(_session_bbox_l93(session), opt.max_side_m)  # avant tout effet de bord
     out = Path(out_dir if out_dir is not None else session.output_dir)
     out.mkdir(parents=True, exist_ok=True)
     warnings: list[str] = []
     hosts: set[str] = set()
     pano: dict[int, Any] = {}
     if scene is not None:
-        check_surface(_session_bbox_l93(session), opt.max_side_m)
         from_cache, key = True, scene_key(session, opt)
         _emit(progress, STEP_RANGES["relief lointain"][1])
     else:
@@ -555,7 +636,7 @@ def analyze(
         )
     if isinstance(heatmap_for, str) and heatmap_for not in {o.id for o in session.objects}:
         raise ValueError(
-            f"Objet « {heatmap_for} » inconnu pour la carte de chaleur ; "
+            f"Aucun objet d'identifiant « {heatmap_for} » pour la carte de chaleur ; "
             f"objets de la session : {[o.id for o in session.objects]}"
         )
     pano: dict[str, Any] | None = dict(panoramax) if panoramax is not None else None
@@ -664,6 +745,28 @@ def zip_files(files: Mapping[str, Path], names: Iterable[str]) -> bytes:
     return buf.getvalue()
 
 
+ZIP_EXCLUDED_NAMES = (SCENE_CACHE_NAME, "scene_cache.pkl")
+ZIP_EXCLUDED_DIRS = ("uploads",)
+
+
+def zip_output_dir(out_dir: str | Path) -> bytes:
+    """Zip en mémoire du dossier de sortie, sans le cache de scène, les uploads ni les `.tmp`."""
+    root = Path(out_dir)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in sorted(root.rglob("*")):
+            rel = p.relative_to(root)
+            if (
+                not p.is_file()
+                or p.name in ZIP_EXCLUDED_NAMES
+                or p.suffix == ".tmp"
+                or rel.parts[0] in ZIP_EXCLUDED_DIRS
+            ):
+                continue
+            z.write(p, arcname=rel.as_posix())
+    return buf.getvalue()
+
+
 # ---------------------------------------------------------------------------------------------
 # Heatmap -> calque cartographique
 # ---------------------------------------------------------------------------------------------
@@ -769,4 +872,5 @@ __all__ = [
     "surface_limit_message",
     "unique_id",
     "zip_files",
+    "zip_output_dir",
 ]

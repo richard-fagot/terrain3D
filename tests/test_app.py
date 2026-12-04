@@ -198,3 +198,142 @@ def test_generation_error_is_reported(monkeypatch: pytest.MonkeyPatch, tmp_path:
     assert not at.exception
     assert any("réseau absent" in e.value for e in at.error)
     assert at.session_state["gen"] is None
+
+
+# ---------------------------------------------------------------------------------------------
+# Événements de carte (st_folium simulé), heatmap, téléchargements, réglages conservés
+# ---------------------------------------------------------------------------------------------
+class FakeFolium:
+    """Remplace `st_folium` : renvoie `out` et mémorise le dernier groupe de calques."""
+
+    def __init__(self) -> None:
+        self.out: dict = {}  # type: ignore[type-arg]
+        self.fg = None
+        self.keys: list[str] = []
+
+    def __call__(self, fmap, **kw):  # type: ignore[no-untyped-def]
+        self.fg = kw.get("feature_group_to_add")
+        key = kw.get("key", "")
+        if self.keys and key != self.keys[-1]:
+            self.out = {}  # composant recréé : état frontal remis à zéro
+        self.keys.append(key)
+        return dict(self.out)
+
+
+@pytest.fixture
+def fmap(monkeypatch: pytest.MonkeyPatch) -> FakeFolium:
+    import streamlit_folium
+
+    f = FakeFolium()
+    monkeypatch.setattr(streamlit_folium, "st_folium", f)
+    return f
+
+
+def click(f: FakeFolium, lat: float = 43.22305, lng: float = 1.15600) -> None:
+    f.out = {"last_clicked": {"lat": lat, "lng": lng}}
+
+
+def vp_mode(at: AppTest) -> None:
+    apply_bbox(at, "550000,6237700,550200,6237900")
+    at.radio(key="mode").set_value("Point de vue").run()
+
+
+def test_click_processed_once_and_stale_click_not_replayed(
+    fmap: FakeFolium, tmp_path: Path
+) -> None:
+    at = new_app(tmp_path)
+    apply_bbox(at, "550000,6237700,550200,6237900")
+    click(fmap)  # clic en mode « zone » : ignoré, et jamais rejoué après
+    at.run()
+    assert at.session_state["session"].viewpoints == []
+    at.radio(key="mode").set_value("Point de vue").run()
+    assert at.session_state["session"].viewpoints == []
+    click(fmap, 43.22310, 1.15610)  # nouveau clic : traité une fois malgré les reruns
+    at.run()
+    at.run()
+    assert len(at.session_state["session"].viewpoints) == 1
+
+
+def test_click_after_clear_and_same_place_is_seen(fmap: FakeFolium, tmp_path: Path) -> None:
+    at = new_app(tmp_path)
+    vp_mode(at)
+    click(fmap)
+    at.run()
+    assert len(at.session_state["session"].viewpoints) == 1
+    key_before = fmap.keys[-1]
+    at.button(key="btn_clear").click().run()
+    assert at.session_state["session"].viewpoints == []
+    assert fmap.keys[-1] != key_before  # composant recréé : événement résiduel effacé
+    click(fmap)  # même endroit : nouveau clic légitime
+    at.run()
+    assert len(at.session_state["session"].viewpoints) == 1
+    click(fmap, 43.22320, 1.15620)  # le premier clic suivant n'est pas perdu non plus
+    at.run()
+    assert len(at.session_state["session"].viewpoints) == 2
+
+
+def test_drawn_rectangle_not_reapplied_after_manual_bbox(fmap: FakeFolium, tmp_path: Path) -> None:
+    ring = [[1.1550, 43.2230], [1.1570, 43.2230], [1.1570, 43.2240], [1.1550, 43.2240]]
+    fmap.out = {"all_drawings": [{"geometry": {"type": "Polygon", "coordinates": [ring]}}]}
+    at = new_app(tmp_path)
+    drawn = at.session_state["session"].bbox
+    assert drawn is not None
+    apply_bbox(at, BBOX_100)  # saisie manuelle : le dessin obsolète ne doit pas la remplacer
+    assert at.session_state["session"].bbox.width == 100.0
+    at.run()
+    assert at.session_state["session"].bbox.width == 100.0
+
+
+def test_viewpoint_settings_survive_mode_change_and_sector_label(
+    fmap: FakeFolium, tmp_path: Path
+) -> None:
+    at = new_app(tmp_path)
+    vp_mode(at)
+    at.radio(key="eye_mode").set_value("Personnalisée").run()
+    at.number_input(key="eye_custom").set_value(1.8).run()
+    at.slider(key="sector").set_value((10, 80)).run()
+    at.checkbox(key="true_north").set_value(True).run()
+    at.radio(key="mode").set_value("Objet").run()
+    at.radio(key="mode").set_value("Point de vue").run()
+    assert at.radio(key="eye_mode").value == "Personnalisée"
+    assert at.number_input(key="eye_custom").value == 1.8
+    assert at.slider(key="sector").value == (10, 80)
+    assert at.checkbox(key="true_north").value is True
+    click(fmap)
+    at.run()
+    v = at.session_state["session"].viewpoints[0]
+    assert v.eye_height == 1.8 and v.sectors[0].az_start != 150.0
+    assert any("nord vrai, converti L93" in m.value for m in at.markdown)
+
+
+def test_heatmap_on_map_after_analysis_and_all_downloads(
+    fake: FakeAcquire, fmap: FakeFolium, tmp_path: Path
+) -> None:
+    at = new_app(tmp_path)
+    apply_bbox(at, BBOX_100)
+    at.radio(key="mode").set_value("Point de vue").run()
+    at.number_input(key="vp_x").set_value(550050.0)
+    at.number_input(key="vp_y").set_value(6237750.0)
+    at.button(key="btn_add_vp").click().run()
+    at.radio(key="mode").set_value("Objet").run()
+    at.number_input(key="obj_x").set_value(550050.0)
+    at.number_input(key="obj_y").set_value(6237722.0)
+    at.button(key="btn_add_obj").click().run()
+    at.button(key="btn_generate").click().run()
+    assert any("Terrain généré" in s.value for s in at.success)  # flash affiché après rerun
+    at.selectbox(key="heatmap_obj").set_value("abri_jardin")
+    at.button(key="btn_analyze").click().run()
+    assert not at.exception and any("Analyse terminée" in s.value for s in at.success)
+
+    def has_heatmap(fg) -> bool:  # type: ignore[no-untyped-def]
+        return any(type(c).__name__ == "ImageOverlay" for c in fg._children.values())
+
+    assert fmap.fg is not None and has_heatmap(fmap.fg)
+    labels = [b.label for b in at.get("download_button")]
+    for want in (
+        "Télécharger metadata.json",
+        "Télécharger scene_objets.glb",
+        "Tout télécharger (zip)",
+        "Télécharger import_blender.py",
+    ):
+        assert want in labels, want

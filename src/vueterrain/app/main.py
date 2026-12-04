@@ -60,6 +60,15 @@ def init_state() -> None:
         "zip_cache": {},
         "last_click_sig": None,
         "last_rect_sig": None,
+        "last_drawings_sig": None,
+        "map_nonce": 0,
+        # réglages de point de vue conservés hors widgets (un widget non rendu perd son état)
+        "keep_eye_mode": next(iter(EYE_MODES)),
+        "keep_eye_custom": 1.4,
+        "keep_sector_on": True,
+        "keep_sector": (150, 240),
+        "keep_sector_wrap": False,
+        "keep_true_north": False,
         "last_upload_id": None,
         "flash": [],
         "map_init": None,
@@ -167,6 +176,7 @@ def load_session_obj(session: Session) -> None:
         ss.out_dir = session.output_dir
     ss.map_init = _default_map_init(session)
     ss.heatmap_obj = "(aucune)"
+    reset_map_events()
 
 
 def cb_load_session_path() -> None:
@@ -199,11 +209,19 @@ def cb_delete_object(obj_id: str) -> None:
     invalidate_results()
 
 
+def reset_map_events() -> None:
+    """Nouvelle instance du composant carte : plus d'événement résiduel, le prochain clic
+    (même au même endroit) est donc toujours vu comme nouveau."""
+    ss.map_nonce += 1
+    ss.last_click_sig = ss.last_drawings_sig = None
+
+
 def cb_clear_items() -> None:
     s = current_session()
     s.viewpoints, s.objects = [], []
     ss.heatmap_obj = "(aucune)"
     invalidate_results()
+    reset_map_events()
 
 
 def process_upload() -> None:
@@ -233,8 +251,8 @@ def _inside_zone(x: float, y: float) -> str | None:
 
 
 def eye_height() -> float:
-    preset = EYE_MODES.get(str(ss.get("eye_mode", "Assis (1,10 m)")))
-    return preset if preset is not None else float(ss.get("eye_custom", 1.4))
+    preset = EYE_MODES.get(str(ss.get("keep_eye_mode", "Assis (1,10 m)")))
+    return preset if preset is not None else float(ss.get("keep_eye_custom", 1.4))
 
 
 def add_viewpoint(x: float, y: float) -> None:
@@ -244,9 +262,10 @@ def add_viewpoint(x: float, y: float) -> None:
         return
     s = current_session()
     sector = None
-    if ss.get("sector_on", True):
-        a0, a1 = ss.get("sector", (150, 240))
-        sector = (float(a1), float(a0)) if ss.get("sector_wrap", False) else (float(a0), float(a1))
+    if ss.get("keep_sector_on", True):
+        a0, a1 = ss.get("keep_sector", (150, 240))
+        wrap = ss.get("keep_sector_wrap", False)
+        sector = (float(a1), float(a0)) if wrap else (float(a0), float(a1))
     vp_id = pl.unique_id(f"pv{len(s.viewpoints) + 1}", [v.id for v in s.viewpoints])
     s.viewpoints.append(
         pl.make_viewpoint(
@@ -255,7 +274,7 @@ def add_viewpoint(x: float, y: float) -> None:
             round(y, 1),
             eye_height(),
             sector,
-            true_north=bool(ss.get("true_north", False)),
+            true_north=bool(ss.get("keep_true_north", False)),
         )
     )
     invalidate_results()
@@ -280,7 +299,7 @@ def add_object(x: float, y: float) -> None:
                 return
             updir = Path(ss.out_dir) / "uploads"
             updir.mkdir(parents=True, exist_ok=True)
-            path = updir / Path(up.name).name
+            path = (updir / Path(up.name).name).resolve()
             path.write_bytes(up.getvalue())
             h = float(ss.get("obj_mesh_h", 0.0))
             obj = import_mesh_object(
@@ -395,14 +414,33 @@ def zone_panel() -> None:
 
 def viewpoint_panel() -> None:
     st.caption("Cliquez sur la carte, dans le rectangle, pour poser un point de vue.")
-    st.radio("Hauteur d'œil", list(EYE_MODES), key="eye_mode", horizontal=True)
-    if ss.get("eye_mode") == "Personnalisée":
-        st.number_input("Hauteur d'œil (m)", 0.3, 50.0, 1.4, 0.05, key="eye_custom")
-    st.checkbox("Secteur d'intérêt", value=True, key="sector_on")
-    if ss.get("sector_on", True):
-        st.slider("Azimuts du secteur (°, sens horaire)", 0, 360, (150, 240), key="sector")
-        st.checkbox("Secteur franchissant le nord (de l'azimut max vers le min)", key="sector_wrap")
-        st.checkbox("Azimuts en nord vrai", key="true_north")
+    modes = list(EYE_MODES)
+    ss.keep_eye_mode = st.radio(
+        "Hauteur d'œil", modes, index=modes.index(ss.keep_eye_mode), key="eye_mode", horizontal=True
+    )
+    if ss.keep_eye_mode == "Personnalisée":
+        ss.keep_eye_custom = st.number_input(
+            "Hauteur d'œil (m)", 0.3, 50.0, float(ss.keep_eye_custom), 0.05, key="eye_custom"
+        )
+    ss.keep_sector_on = st.checkbox(
+        "Secteur d'intérêt", value=bool(ss.keep_sector_on), key="sector_on"
+    )
+    if ss.keep_sector_on:
+        ss.keep_sector = st.slider(
+            "Azimuts du secteur (°, sens horaire)",
+            0,
+            360,
+            tuple(ss.keep_sector),
+            key="sector",
+        )
+        ss.keep_sector_wrap = st.checkbox(
+            "Secteur franchissant le nord (de l'azimut max vers le min)",
+            value=bool(ss.keep_sector_wrap),
+            key="sector_wrap",
+        )
+        ss.keep_true_north = st.checkbox(
+            "Azimuts en nord vrai", value=bool(ss.keep_true_north), key="true_north"
+        )
         b = current_session().bbox
         gamma_txt = ""
         if b is not None:
@@ -469,7 +507,14 @@ def placed_lists() -> None:
         return
     st.subheader("Éléments posés")
     for v in s.viewpoints:
-        sec = ", ".join(f"{k.az_start:g}–{k.az_end:g}°" for k in v.sectors) or "tous azimuts"
+        sec = (
+            ", ".join(
+                f"{k.az_start:g}–{k.az_end:g}°"
+                + (" (saisi en nord vrai, converti L93)" if "nord vrai" in k.label else "")
+                for k in v.sectors
+            )
+            or "tous azimuts"
+        )
         a, b = st.columns([6, 1])
         a.write(f"**{v.id}** ({v.x:.0f}, {v.y:.0f}) œil {v.eye_height:g} m, secteur {sec}")
         b.button("✕", key=f"del_vp_{v.id}", on_click=cb_delete_viewpoint, args=(v.id,))
@@ -491,7 +536,7 @@ def file_bytes(path: Path) -> bytes:
 
 
 def download_buttons(prefix: str) -> None:
-    """GLB, OBJ (zip), GeoTIFF (zip), script Blender, rapport, session."""
+    """GLB, OBJ/GeoTIFF (zip), script Blender, metadata, scène+objets, rapport, session, tout."""
     gen: pl.GenerationResult | None = ss.gen
     ana = ss.ana
     files = {} if gen is None else gen.files
@@ -530,6 +575,25 @@ def download_buttons(prefix: str) -> None:
                 "text/x-python",
                 "blender",
             )
+    for name, label, mime in (
+        ("metadata.json", "Télécharger metadata.json", "application/json"),
+        ("scene_objets.glb", "Télécharger scene_objets.glb", "model/gltf-binary"),
+    ):
+        p = files.get(name)
+        if p is not None and Path(p).is_file():
+            put(label, file_bytes(Path(p)), name, mime, name.split(".")[0])
+    out_dir = gen.out_dir if gen is not None else (ana.out_dir if ana is not None else None)
+    if out_dir is not None and Path(out_dir).is_dir():
+        ck_all = (ss.gen_key, "all", ss.ana_key)
+        if ck_all not in ss.zip_cache:
+            ss.zip_cache[ck_all] = pl.zip_output_dir(out_dir)
+        put(
+            "Tout télécharger (zip)",
+            ss.zip_cache[ck_all],
+            "vueterrain_sortie.zip",
+            "application/zip",
+            "all",
+        )
     if ana is not None and ana.report is not None and Path(ana.report).is_file():
         put(
             "Télécharger rapport.html",
@@ -574,7 +638,8 @@ def run_generation() -> None:
     ss.gen, ss.gen_key, ss.scene, ss.scene_key = gen, key, gen.scene, gen.key
     ss.zip_cache = {}
     invalidate_results()
-    st.success("Terrain généré.")
+    flash("success", "Terrain généré.")
+    st.rerun()  # la carte (construite plus haut dans la page) doit refléter le nouvel état
 
 
 def generate_panel() -> None:
@@ -635,7 +700,8 @@ def run_analysis_ui() -> None:
         st.error(f"Échec de l'analyse : {type(e).__name__} : {e}")
         return
     ss.ana, ss.ana_key = res, key
-    st.success("Analyse terminée.")
+    flash("success", "Analyse terminée.")
+    st.rerun()  # la heatmap doit apparaître sur la carte, construite avant ce panneau
 
 
 def analysis_panel() -> None:
@@ -712,24 +778,34 @@ def render_results() -> None:
 
 
 def handle_map_events(out: dict[str, Any] | None) -> None:
-    """Rectangle dessiné et clics : chaque événement n'est traité qu'une fois."""
+    """Rectangle dessiné et clics : chaque événement du composant n'est traité qu'une fois.
+
+    Le composant renvoie à chaque exécution le dernier événement (obsolète après traitement) :
+    on mémorise l'empreinte vue, **toujours** (même quand le mode courant ignore le clic, pour
+    qu'un vieux clic ne soit pas rejoué au changement de mode). Les actions qui rendent un même
+    clic légitime à nouveau (tout effacer, chargement) recréent le composant
+    (`reset_map_events`), ce qui efface l'événement résiduel.
+    """
     out = out or {}
-    rect = mapview.drawn_bbox(out.get("all_drawings"))
-    if rect is not None and rect.cache_key() != ss.last_rect_sig:
-        set_bbox(rect)
-        st.rerun()
+    changed = False
+    drawings = out.get("all_drawings")
+    dsig = json.dumps(drawings, sort_keys=True) if drawings else None
+    if dsig != ss.last_drawings_sig:
+        ss.last_drawings_sig = dsig
+        rect = mapview.drawn_bbox(drawings)
+        if rect is not None and rect.cache_key() != ss.last_rect_sig:
+            set_bbox(rect)
+            changed = True
     click = out.get("last_clicked")
-    if click:
-        sig = (round(float(click["lat"]), 7), round(float(click["lng"]), 7))
-        if sig != ss.last_click_sig:
-            ss.last_click_sig = sig
-            x, y = pl.point_to_l93(sig[1], sig[0], "EPSG:4326")
-            if ss.mode == MODE_VP:
-                add_viewpoint(x, y)
-                st.rerun()
-            elif ss.mode == MODE_OBJ:
-                add_object(x, y)
-                st.rerun()
+    csig = (round(float(click["lat"]), 7), round(float(click["lng"]), 7)) if click else None
+    if csig != ss.last_click_sig:
+        ss.last_click_sig = csig
+        if csig is not None and ss.mode in (MODE_VP, MODE_OBJ):
+            x, y = pl.point_to_l93(csig[1], csig[0], "EPSG:4326")
+            (add_viewpoint if ss.mode == MODE_VP else add_object)(x, y)
+            changed = True
+    if changed:
+        st.rerun()
 
 
 def heatmap_overlay() -> pl.HeatmapOverlay | None:
@@ -775,7 +851,7 @@ def main() -> None:
         )
         out = st_folium(
             fmap,
-            key="map",
+            key=f"map_{ss.map_nonce}",
             height=600,
             use_container_width=True,
             returned_objects=["last_clicked", "all_drawings"],
@@ -799,4 +875,5 @@ def main() -> None:
     )
 
 
-main()
+if __name__ == "__main__":  # exécuté par Streamlit ; importable sans effet pour les tests
+    main()

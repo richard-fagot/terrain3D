@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import math
+import pickle
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +15,7 @@ import pytest
 from tests.terrain_fixtures import make_scene
 from vueterrain import pipeline as pl
 from vueterrain.acquisition import AcquisitionResult
-from vueterrain.domain import Bbox, GeoTransform, Raster, Session
+from vueterrain.domain import Bbox, GeoTransform, Raster, Session, TerrainScene
 
 BBOX = Bbox(550000.0, 6237700.0, 550100.0, 6237800.0)
 
@@ -50,6 +53,18 @@ def test_sector_polygon_points_to_azimuth() -> None:
     poly = pl.sector_polygon(x, y, 90.0, 90.0 + 1e-6, 1000.0, 2)
     (clat, clon), (lat, lon) = poly[0], poly[1]
     assert lon > clon and abs(lat - clat) < 0.001  # azimut 90° L93 : vers l'est
+    # vrai secteur 150 -> 240 (sens horaire depuis le nord) : du SSE au SO
+    sec = pl.sector_polygon(x, y, 150.0, 240.0, 1000.0, 7)
+    (clat, clon), *arc = sec
+    assert len(arc) == 7
+    brg = [  # azimut (° depuis le nord) du centre vers chaque sommet
+        math.degrees(math.atan2((lon - clon) * math.cos(math.radians(clat)), lat - clat)) % 360
+        for lat, lon in arc
+    ]
+    assert brg[0] == pytest.approx(150.0, abs=1.5)
+    assert brg[-1] == pytest.approx(240.0, abs=1.5)
+    assert brg == sorted(brg)  # croissant : sens horaire
+    assert arc[0][0] < clat and arc[-1][0] < clat  # les deux bords vers le sud
     full = pl.sector_polygon(x, y, 0.0, 360.0, 100.0, 16)
     assert len(full) == 16 + 0  # arc complet : pas de sommet central
 
@@ -79,7 +94,7 @@ def test_generate_progress_steps_and_scene_cache(tmp_path: Path) -> None:
     fracs = [f for _, f in seen]
     assert fracs == sorted(fracs) and fracs[-1] == 1.0
     assert {n for n, _ in seen} == set(pl.GENERATE_STEPS)
-    assert (tmp_path / "terrain.glb").is_file() and (tmp_path / "scene_cache.pkl").is_file()
+    assert (tmp_path / "terrain.glb").is_file() and (tmp_path / "scene_cache.npz").is_file()
     assert not gen.from_cache and len(calls) == 1
     # 2e génération : scène relue du disque
     gen2 = pl.generate_terrain(s, tmp_path, acquire_fn=fake)
@@ -90,8 +105,109 @@ def test_generate_progress_steps_and_scene_cache(tmp_path: Path) -> None:
 
 
 def test_corrupt_scene_cache_is_ignored(tmp_path: Path) -> None:
-    (tmp_path / pl.SCENE_CACHE_NAME).write_bytes(b"pas un pickle")
+    (tmp_path / pl.SCENE_CACHE_NAME).write_bytes(b"pas un npz")
     assert pl.load_scene_cache(tmp_path, "k") is None
+
+
+def _full_scene() -> TerrainScene:
+    s = make_scene(60.0)
+    far = Raster(
+        np.arange(12, dtype=np.float32).reshape(3, 4) * np.float32(1.5),
+        GeoTransform(549000.0, 6239000.0, 500.0),
+        s.dtm.crs,
+        s.dtm.provenance,
+    )
+    far.data[0, 0] = np.nan
+    mid = Raster(
+        np.ones((5, 5), np.float32) * 321.25, GeoTransform(549500.0, 6238500.0, 5.0), s.dtm.crs
+    )
+    return replace(s, far_dem=far, mid_dems=(mid,), warnings=("repli A", "trou B"))
+
+
+def test_scene_cache_roundtrip_exact(tmp_path: Path) -> None:
+    sc = _full_scene()
+    p = pl.save_scene_cache(sc, tmp_path, "cle")
+    assert p.name == "scene_cache.npz"
+    assert pl.load_scene_cache(tmp_path, "autre") is None
+    back = pl.load_scene_cache(tmp_path, "cle")
+    assert back is not None
+    assert back.bbox == sc.bbox and back.frame == sc.frame and back.warnings == sc.warnings
+    for a, b in (
+        (back.dtm, sc.dtm),
+        (back.dsm, sc.dsm),
+        (back.far_dem, sc.far_dem),
+        (back.ortho, sc.ortho),
+        (back.mid_dems[0], sc.mid_dems[0]),
+    ):
+        assert a is not None and b is not None
+        assert a.data.dtype == b.data.dtype
+        np.testing.assert_array_equal(a.data, b.data)
+        assert a.transform == b.transform and a.crs == b.crs and a.provenance == b.provenance
+    assert len(back.mid_dems) == 1
+
+
+def test_scene_cache_never_unpickles(tmp_path: Path) -> None:
+    marker = tmp_path / "pwned"
+
+    class Evil:
+        def __reduce__(self):  # type: ignore[no-untyped-def]
+            return (marker.write_text, ("x",))
+
+    blob = pickle.dumps(Evil())
+    (tmp_path / "scene_cache.pkl").write_bytes(blob)
+    (tmp_path / pl.SCENE_CACHE_NAME).write_bytes(blob)
+    # npz dont un tableau est un objet picklé : refusé (allow_pickle=False)
+    np.savez(tmp_path / "x.npz", meta=np.array([Evil()], dtype=object))
+    (tmp_path / pl.SCENE_CACHE_NAME).write_bytes((tmp_path / "x.npz").read_bytes())
+    assert pl.load_scene_cache(tmp_path, "k") is None
+    assert not marker.exists()
+    assert not hasattr(pl, "pickle")  # le module n'importe plus pickle
+
+
+def test_scene_key_depends_on_scene_options() -> None:
+    s = Session(bbox=BBOX)
+    base = pl.scene_key(s, pl.PipelineOptions())
+    for opt in (
+        pl.PipelineOptions(mid_radius_m=0.0),
+        pl.PipelineOptions(mid_radius_m=1000.0),
+        pl.PipelineOptions(mid_resolution_m=10.0),
+        pl.PipelineOptions(mid_surface="dtm"),
+        pl.PipelineOptions(far_radius_m=5000.0),
+        pl.PipelineOptions(far_resolution_m=100.0),
+        pl.PipelineOptions(resolution_m=1.0),
+        pl.PipelineOptions(ortho_resolution_m=0.5),
+        pl.PipelineOptions(with_ortho=False),
+    ):
+        assert pl.scene_key(s, opt) != base, opt
+    # les options de maillage ne changent pas la scène
+    assert pl.scene_key(s, pl.PipelineOptions(max_error_m=2.0, near_radius_m=10.0)) == base
+
+
+def test_mid_radius_change_invalidates_scene_cache(tmp_path: Path) -> None:
+    calls: list[dict] = []  # type: ignore[type-arg]
+
+    def fake(bbox, vps=(), far=0.0, progress=None, **kw):  # type: ignore[no-untyped-def]
+        calls.append(kw)
+        return AcquisitionResult(make_scene(100.0), [], {}, set())
+
+    s = Session(bbox=BBOX)
+    pl.generate_terrain(s, tmp_path, acquire_fn=fake)
+    pl.generate_terrain(s, tmp_path, acquire_fn=fake, options=pl.PipelineOptions(mid_radius_m=0.0))
+    assert len(calls) == 2 and calls[1]["mid_radius_m"] == 0.0
+
+
+def test_surface_checked_before_creating_output_dir(tmp_path: Path) -> None:
+    out = tmp_path / "jamais"
+    big = Session(bbox=Bbox(550000.0, 6237700.0, 551000.0, 6238700.0))
+    with pytest.raises(pl.SurfaceLimitError):
+        pl.generate_terrain(big, out)
+    assert not out.exists()
+
+
+def test_heatmap_unknown_object_message() -> None:
+    s = Session(bbox=BBOX, viewpoints=[pl.make_viewpoint("pv1", 550050.0, 6237750.0, 1.1)])
+    with pytest.raises(ValueError, match="Aucun objet d'identifiant « X »"):
+        pl.analyze(s, make_scene(100.0), heatmap_for="X")
 
 
 def test_analyze_needs_viewpoint(tmp_path: Path) -> None:
@@ -132,6 +248,17 @@ def test_zip_files(tmp_path: Path) -> None:
     assert zipfile.ZipFile(p).namelist() == ["a.txt"]
 
 
+def test_zip_output_dir_excludes_cache_and_uploads(tmp_path: Path) -> None:
+    (tmp_path / "metadata.json").write_text("{}")
+    (tmp_path / "scene_cache.npz").write_bytes(b"x")
+    (tmp_path / "uploads").mkdir()
+    (tmp_path / "uploads" / "a.glb").write_bytes(b"x")
+    (tmp_path / "sous").mkdir()
+    (tmp_path / "sous" / "b.png").write_bytes(b"x")
+    names = zipfile.ZipFile(io.BytesIO(pl.zip_output_dir(tmp_path))).namelist()
+    assert sorted(names) == ["metadata.json", "sous/b.png"]
+
+
 def test_mesh_settings_auto_and_override() -> None:
     small, large = Bbox(0, 0, 200, 200), Bbox(0, 0, 500, 500)
     assert pl.mesh_settings(small, pl.PipelineOptions()) == (60.0, 0.5)
@@ -142,6 +269,8 @@ def test_mesh_settings_auto_and_override() -> None:
     )
     warm, cold = pl.estimate_duration_s(large)
     assert 20 < warm < cold
+    warm, cold = pl.estimate_duration_s(small)  # mesuré : 3 s à chaud, 66 s à froid
+    assert 2 <= warm <= 6 and 55 <= cold <= 80
 
 
 def test_generate_passes_mesh_settings_and_warns_under_canopy(tmp_path: Path) -> None:

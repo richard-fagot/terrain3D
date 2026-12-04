@@ -1,6 +1,9 @@
 # Aucun envoi de statistiques d'usage (hôte data.streamlit.io hors liste autorisée, ADR 0009).
 [browser]
 gatherUsageStats = false
+# Fixer l'adresse affichée évite que Streamlit (mode headless) interroge
+# checkip.amazonaws.com pour deviner l'IP externe (hôte hors liste autorisée, ADR 0009).
+serverAddress = "localhost"
 
 [client]
 toolbarMode = "minimal"
