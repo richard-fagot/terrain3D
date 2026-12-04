@@ -1,4 +1,4 @@
-"""Maillage du terrain, décimation adaptative et texture (ADR 0006)."""
+"""Maillage du terrain, décimation adaptative et texture (ADR 0007)."""
 
 from vueterrain.terrain.build import TexturedTerrain, build_textured_terrain, to_trimesh
 from vueterrain.terrain.mesh import TerrainMesh, build_terrain_mesh, vertical_error

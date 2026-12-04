@@ -4,7 +4,7 @@ Les sommets sont posés aux **centres de pixels** du raster (la valeur du raster
 l'emprise du maillage est donc l'enveloppe des centres (`TerrainMesh.extent`). Pour un raster issu
 de `acquire()` (ADR 0005) cette enveloppe vaut exactement `bbox.snap(res)`.
 
-Décimation adaptative (ADR 0006) : TIN de Delaunay raffiné de façon gloutonne.
+Décimation adaptative (ADR 0007) : TIN de Delaunay raffiné de façon gloutonne.
 * tous les nœuds valides à moins de `near_radius` d'un point de vue sont conservés (pleine
   résolution, erreur verticale nulle aux nœuds) ;
 * au-delà, la tolérance verticale croît linéairement de 0 à `max_error` sur `transition` mètres ;

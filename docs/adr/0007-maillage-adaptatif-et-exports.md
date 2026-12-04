@@ -1,4 +1,4 @@
-# ADR 0006 — Maillage adaptatif du terrain et exports
+# ADR 0007 — Maillage adaptatif du terrain et exports
 
 Statut : accepté (phase 3).
 
