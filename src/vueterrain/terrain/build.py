@@ -49,7 +49,7 @@ def build_textured_terrain(
     *,
     surface: str = "dsm",
     near_radius: float = 60.0,
-    max_error: float = 0.30,
+    max_error: float = 0.50,
     decimate: bool = True,
     texture_max_size: int = DEFAULT_MAX_SIZE,
     jpeg_quality: int = 90,

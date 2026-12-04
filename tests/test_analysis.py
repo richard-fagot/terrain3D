@@ -1,0 +1,279 @@
+"""Analyse de bout en bout (`run_analysis`, rapport) sur scène synthétique, hors réseau."""
+
+from __future__ import annotations
+
+import math
+from html.parser import HTMLParser
+from pathlib import Path
+
+import numpy as np
+import pytest
+import rasterio
+from PIL import Image
+
+from tests import synthetic
+from vueterrain.acquisition import Panoramax360
+from vueterrain.analysis import (
+    ALL_ATTRIBUTIONS,
+    AnalysisResult,
+    make_sector,
+    render_report,
+    run_analysis,
+)
+from vueterrain.domain import (
+    Bbox,
+    GeoTransform,
+    ImpactParams,
+    ObjectShape,
+    PanoramaSpec,
+    Provenance,
+    Raster,
+    SceneObject,
+    Viewpoint,
+)
+
+X0, Y0 = 550_000.0, 6_237_700.0
+SPEC = PanoramaSpec(az_res_deg=0.2, el_res_deg=0.2)
+PROV_IGN = Provenance(
+    "IGN Géoplateforme WMS-R",
+    "TEST",
+    "https://data.geopf.fr",
+    0.5,
+    "Licence Ouverte Etalab 2.0",
+    "© IGN – Licence Ouverte Etalab 2.0",
+)
+PROV_COP = Provenance(
+    "Copernicus DEM GLO-30",
+    "COP",
+    "https://copernicus-dem-30m.s3.amazonaws.com",
+    30.0,
+    "Copernicus",
+    "Copernicus DEM © DLR/Airbus",
+    fallback_used=True,
+    notes=("repli testé",),
+)
+
+
+def _with_prov(r: Raster, *p: Provenance) -> Raster:
+    return Raster(r.data, r.transform, r.crs, tuple(p))
+
+
+@pytest.fixture(scope="module")
+def scene():
+    """Plaine 100 × 100 m (L93), butte au nord-est, haie au sud, montagne lointaine au sud."""
+    bb = Bbox(X0, Y0, X0 + 100, Y0 + 100)
+    dtm = synthetic.gaussian_hill(bb, 0.5, X0 + 75, Y0 + 75, 6.0, 6.0, base_z=300.0)
+    dsm = Raster(dtm.data.copy(), dtm.transform)
+    synthetic.add_block(dsm, X0 + 20, Y0 + 10, X0 + 40, Y0 + 12, 3.0)
+    far, _ = synthetic.cone_at_distance(
+        8000.0, 190.0, 1500.0, 3000.0, res=50.0, origin=(X0 + 50, Y0 + 50), margin_m=2000.0
+    )
+    far.data += np.float32(300.0)
+    rgb = np.zeros((500, 500, 3), np.uint8)
+    rgb[..., 1] = 140
+    rgb[::20] = (200, 190, 150)
+    ortho = Raster(rgb, GeoTransform(X0, Y0 + 100, 0.2))
+    s = synthetic.make_scene(
+        _with_prov(dtm, PROV_IGN),
+        _with_prov(dsm, PROV_IGN),
+        _with_prov(far, PROV_IGN, PROV_COP),
+        _with_prov(ortho, PROV_IGN),
+    )
+    s.warnings = ("MNS : 3 px comblés (test)",)
+    return s
+
+
+@pytest.fixture(scope="module")
+def photo(tmp_path_factory) -> Panoramax360:
+    p = tmp_path_factory.mktemp("pmx") / "photo.jpg"
+    Image.new("RGB", (800, 400), (120, 160, 210)).save(p)
+    return Panoramax360(
+        id="0000-test",
+        api="https://api.panoramax.xyz/api",
+        x=X0 + 60,
+        y=Y0 + 40,
+        distance_m=14.1,
+        datetime="2024-05-01T10:00:00Z",
+        license="CC-BY-SA-4.0",
+        license_url=None,
+        producer="testeur",
+        azimuth=180.0,
+        size=(800, 400),
+        asset_url="https://panoramax.openstreetmap.fr/x.jpg",
+        path=p,
+        attribution="Panoramax – CC-BY-SA 4.0",
+    )
+
+
+@pytest.fixture(scope="module")
+def result(scene, photo, tmp_path_factory) -> AnalysisResult:
+    out = tmp_path_factory.mktemp("analyse")
+    vp = Viewpoint("terrasse", X0 + 50, Y0 + 50, 1.10, sectors=(make_sector(150, 240),))
+    a = math.radians(195.0)
+    abri = SceneObject(
+        "abri",
+        ObjectShape.BOX,
+        X0 + 50 + 15 * math.sin(a),
+        Y0 + 50 + 15 * math.cos(a),
+        height=2.3,
+        width=3.0,
+        depth=2.0,
+        rotation_deg=195.0,
+        name="Abri",
+    )
+    steps: list[tuple[str, float]] = []
+    res = run_analysis(
+        scene,
+        [vp],
+        [abri],
+        out,
+        heatmap_for="abri",
+        panoramax={"terrasse": photo},
+        progress=lambda s, f: steps.append((s, f)),
+        spec=SPEC,
+    )
+    fr = [f for _, f in steps]
+    assert fr[-1] == 1.0 and fr == sorted(fr)
+    return res
+
+
+def test_make_sector_uses_params_falloff():
+    s = make_sector(150, 240, ImpactParams(sector_falloff_deg=12.0), "Pyrénées")
+    assert (s.az_start, s.az_end, s.falloff_deg, s.label) == (150.0, 240.0, 12.0, "Pyrénées")
+    assert make_sector(0, 10).falloff_deg == ImpactParams().sector_falloff_deg
+
+
+def test_files_produced(result):
+    out = result.out_dir
+    for name in (
+        "horizon_terrasse.csv",
+        "horizon_terrasse.png",
+        "panorama_avant.png",
+        "panorama_apres.png",
+        "panorama_diff.png",
+        "panorama_secteur.png",
+        "panorama_buffers.npz",
+        "heatmap_abri.tif",
+        "heatmap_abri.png",
+        "panoramax_controle.jpg",
+        "rapport.html",
+    ):
+        assert (out / name).is_file(), name
+    assert all(p.is_file() for p in result.files.values())
+    z = np.load(out / "panorama_buffers.npz")
+    assert z["depth_avant"].shape == (SPEC.height, SPEC.width)
+    assert (z["ids_apres"] == 100).any() and not (z["ids_avant"] == 100).any()
+    with Image.open(out / "panorama_avant.png") as im:
+        assert im.width > SPEC.width and "Etalab" in im.info["Copyright"]
+    csv = (out / "horizon_terrasse.csv").read_text(encoding="utf-8")
+    assert "Copernicus" in csv and "Etalab" in csv
+
+
+def test_ground_and_base_placed(result, scene):
+    vp = result.viewpoints[0]
+    assert vp.ground_z == pytest.approx(scene.ground_z(vp.x, vp.y))
+    o = result.objects[0]
+    assert o.base_z == pytest.approx(scene.ground_z(o.x, o.y))
+
+
+def test_metrics_and_far_relief(result):
+    m = result.metrics_for("abri")[0]
+    assert m.visible and m.score > 0 and m.sector_weight_mean > 0.9
+    hz = result.per_viewpoint["terrasse"].horizon
+    k = int(np.argmax(hz.elevations_deg))
+    assert hz.azimuths_deg[k] == pytest.approx(190.0, abs=1.0)
+    assert hz.distances_m[k] == pytest.approx(8000.0, abs=100.0)
+    ref = result.per_viewpoint["terrasse"].reference
+    assert (ref.ids == 3).sum() > 100  # relief lointain rendu (FAR_HORIZON)
+
+
+def test_heatmap_geotiff_and_better_than_initial(result):
+    hm = result.heatmap
+    assert hm is not None and len(hm.best) == 5
+    with rasterio.open(result.out_dir / "heatmap_abri.tif") as ds:
+        assert ds.crs.to_epsg() == 2154
+        data = ds.read(1)
+        assert np.isnan(data).any() and np.nanmax(data) <= 100.0 and np.nanmin(data) >= 0.0
+        assert "VUETERRAIN_ATTRIBUTION" in ds.tags()
+    assert hm.excluded_reasons.get("sursol", 0) > 0
+    best = hm.best[0].validated_score
+    assert best is not None and best < result.heatmap_initial_score
+
+
+def test_panoramax_check(result, photo):
+    c = result.panoramax[0]
+    assert c.photo_id == photo.id and c.heading_deg == 180.0
+    assert c.horizon.viewpoint_id.startswith("photo_")
+    with Image.open(c.path) as im:
+        assert im.size == (800, 400)
+
+
+def test_no_photo_is_normal(scene, tmp_path):
+    vp = Viewpoint("pv", X0 + 50, Y0 + 50)
+    res = run_analysis(
+        scene,
+        [vp],
+        [],
+        tmp_path,
+        panoramax={"pv": None},
+        spec=PanoramaSpec(az_res_deg=1.0, el_res_deg=1.0),
+    )
+    assert any("aucune photo" in n for n in res.notes)
+    assert res.heatmap is None and res.metrics == []
+    assert "Aucune photo 360°" in (tmp_path / "rapport.html").read_text(encoding="utf-8")
+
+
+def test_viewpoint_outside_grid_warning(scene, tmp_path):
+    vp = Viewpoint("loin", X0 + 400, Y0 + 50)
+    res = run_analysis(
+        scene,
+        [vp],
+        [],
+        tmp_path,
+        write_report=False,
+        spec=PanoramaSpec(az_res_deg=1.0, el_res_deg=1.0),
+    )
+    assert res.viewpoints[0].ground_z is not None  # lu sur le relief lointain
+    assert any("hors de la grille" in w for w in res.warnings)
+
+
+class _Checker(HTMLParser):
+    VOID = {"meta", "img", "br", "hr", "link", "input"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stack: list[str] = []
+        self.errors: list[str] = []
+        self.imgs = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "img":
+            self.imgs += 1
+        if tag not in self.VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if not self.stack or self.stack[-1] != tag:
+            self.errors.append(f"</{tag}> inattendu (pile {self.stack[-3:]})")
+        else:
+            self.stack.pop()
+
+
+def test_report_html_valid_and_complete(result):
+    text = Path(result.report).read_text(encoding="utf-8")
+    assert text.startswith("<!DOCTYPE html>")
+    chk = _Checker()
+    chk.feed(text)
+    assert not chk.errors and not chk.stack
+    assert chk.imgs >= 7
+    assert "data:image/jpeg;base64," in text  # autonome
+    for att in ALL_ATTRIBUTIONS:
+        assert att in text
+    assert "MNS : 3 px comblés (test)" in text  # avertissement de la scène
+    assert "repli testé" in text and "Copernicus DEM GLO-30" in text  # provenance
+    assert "abri" in text and "Score" in text
+
+
+def test_report_relative_links(result):
+    html = render_report(result, result.out_dir, embed_images=False)
+    assert "src='panorama_avant.png'" in html and "base64" not in html

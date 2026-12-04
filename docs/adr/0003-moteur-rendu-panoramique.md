@@ -1,6 +1,6 @@
 # ADR 0003 — Moteur de rendu panoramique et d'horizon
 
-**Statut** : accepté (phase 2a, terrain synthétique)
+**Statut** : accepté (phase 2a, terrain synthétique ; complété en phase 4, données réelles)
 
 ## Contexte
 SPEC §3–4 : panorama équirectangulaire 360° (0,1°/px, −20°…+30°, soit 3600 × 500) avec buffers
@@ -30,6 +30,16 @@ de rayons numpy/numba sur le MNS.
 | Option 2 — composition de 5 objets sur la référence (`composite_objects`) | 0,008 s |
 | Horizon : 3600 rayons × 50 km sur DEM 25 m (4000 × 4000), ≈ 2400 échantillons/rayon | **1,0 s** |
 | Heatmap : 40 000 positions (grille 200 × 200 m pas 1 m), 1 PV, + 5 validations | **1,7 s** |
+| Phase 4, zone test réelle (MNS LiDAR 401 × 401 à 0,5 m), référence avec couleur, sans fond | **0,7 s** |
+| idem + fond lancé sur far_dem 100 km à 50 m (4005²) | **3,3–3,5 s** |
+| idem + cascade 5 km à 5 m puis 100 km à 50 m | **3,4–3,8 s** |
+| Horizon cascade MNT 0,5 m + 5 m + 50 m, 3600 azimuts | **1,5 s** |
+| `run_analysis` complet zone test (horizon, panoramas, images, heatmap, Panoramax, rapport) | **≈ 9–11 s** |
+
+Terrain du benchmark synthétique (`test_benchmark_400x400`) : grille 400 × 400 à 0,5 m,
+z = 3·sin(x/17)·cos(y/23) + 0,02·x (ondulations ±3 m, pente 2 %), sans sursol ni relief lointain,
+panorama 3600 × 500 **avec couleur** ; mesuré 0,6–0,9 s, garde-fou du test : **4 s** (marge ×4
+pour machine chargée ; l'ancien garde-fou de 20 s ne détectait pas une régression ×10).
 | Option 1 — pyvista 0.49 hors écran | **impossible dans le conteneur** |
 
 Option 1 : `Plotter(off_screen=True)` échoue (« bad X server connection », « Failed to load
@@ -44,8 +54,15 @@ Option 2, numpy pur (`vueterrain.viewshed.RayMarchRenderer`, `vueterrain.horizon
 - Pas d'échantillonnage le long des rayons : `clip(d·Δaz, res/2, res)` (fin près, suit l'écart
   latéral entre rayons, plafonné à la résolution du DEM pour ne pas sauter de crête).
 - Correction `h − d²(1−k)/(2R)` (k = 0,13, R = 6 371 km) appliquée au MNS proche aussi (gratuit).
-- FAR_HORIZON : `HorizonProfile` fourni ou calculé sur `scene.far_dem` en ignorant la zone
-  proche (`min_distance_m` = distance au bord de la scène) ; profondeur = distance de crête.
+- FAR_HORIZON (phase 4) : sans `HorizonProfile` fourni, le même horizon progressif est lancé
+  sur une **cascade de DEM** (`far_dems`, du plus fin au plus grossier, défaut
+  `[scene.far_dem]`) : chaque DEM ne sert qu'au-delà de l'emprise du précédent (et du bord de la
+  scène), et ne remplit que les pixels restés « ciel » ; l'occlusion est exacte car un pixel
+  ciel après une couche a une élévation supérieure à tout le relief plus proche. Profondeur par
+  pixel, couleur hypsométrique + ombrage + perspective aérienne plafonnée (70 %), liseré de
+  crête : le relief lointain est étagé et lisible. Avec un `HorizonProfile` fourni : silhouette
+  (profondeur = distance de crête). Portée = portée de chaque DEM (`reach_distance`) sauf
+  `far_max_distance_m`. Avertissement si le point de vue est hors de la grille de la scène.
 - Classe ABOVE_GROUND si MNS − MNT > `ABOVE_GROUND_THRESHOLD_M` au point touché.
 - Rendu avec objets = rendu de référence + `composite_objects` (exact, sans re-rendu du
   terrain) ; c'est aussi la « validation par rendu complet » de la heatmap.

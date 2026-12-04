@@ -13,15 +13,36 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
+from PIL.JpegImagePlugin import JpegImageFile
 
 from vueterrain.domain import Bbox, Raster
 
 DEFAULT_MAX_SIZE = 8192
 DEFAULT_JPEG_QUALITY = 90
+
+
+class _RawJpegImage(JpegImageFile):
+    """Image JPEG dont `save()` réécrit les octets d'origine (trimesh ré-encoderait en q=75)."""
+
+    raw: bytes = b""
+
+    def save(self, fp, format=None, **params):  # type: ignore[no-untyped-def]  # noqa: A002
+        if hasattr(fp, "write"):
+            fp.write(self.raw)
+        else:
+            Path(fp).write_bytes(self.raw)
+
+
+def _raw_jpeg(data: bytes) -> Image.Image:
+    img = _RawJpegImage(io.BytesIO(data))
+    img.raw = data
+    img.load()
+    return img
 
 
 @dataclass(slots=True)
@@ -85,6 +106,4 @@ def build_texture(
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=quality, optimize=True)
     data = buf.getvalue()
-    img = Image.open(io.BytesIO(data))  # format JPEG conservé (sinon trimesh ré-encode en PNG)
-    img.load()
-    return TerrainTexture(img, ext, data, tuple(warnings))
+    return TerrainTexture(_raw_jpeg(data), ext, data, tuple(warnings))

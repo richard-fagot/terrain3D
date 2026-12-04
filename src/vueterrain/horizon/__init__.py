@@ -15,6 +15,7 @@ from vueterrain.horizon.io import (
     horizon_to_png,
     provenance_lines,
     read_horizon_csv,
+    ui_font,
     write_horizon_csv,
 )
 from vueterrain.horizon.sampling import GridSampler, curvature_drop, ray_distances
@@ -35,5 +36,6 @@ __all__ = [
     "ray_distances",
     "reach_distance",
     "read_horizon_csv",
+    "ui_font",
     "write_horizon_csv",
 ]

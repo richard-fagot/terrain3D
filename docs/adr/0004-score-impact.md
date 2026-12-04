@@ -39,9 +39,25 @@ paysage masqué 0,029 sr, horizon 17° → score 79.
   or la heatmap moyenne des scores entre PV.
 - Saturation linéaire : lisible, monotone, bornée ; un objet invisible ou hors secteur (w = 0)
   donne exactement 0. C_l ≤ C_s par construction (le masquage de paysage « coûte » en plus).
-- Le paramètre `ImpactParams.sector_falloff_deg` n'est pas utilisé : chaque `Sector` porte son
-  propre `falloff_deg` (proposition : le retirer ou l'utiliser comme défaut à la création).
+- `ImpactParams.sector_falloff_deg` (tranché en phase 4) : c'est le **falloff par défaut des
+  secteurs créés par l'UI et la CLI**, via `vueterrain.analysis.make_sector(az0, az1, params)`.
+  Le score lui-même lit le `falloff_deg` porté par chaque `Sector` (un secteur construit à la
+  main ou relu d'une session garde le sien) : changer ce paramètre n'affecte pas les secteurs
+  existants.
 
 ## Conséquences
 Score et heatmap partagent `ReferenceStats` et la même formule (`impact_score`,
 `impact_score_array`). Changer les poids ou saturations ne nécessite aucun re-rendu.
+
+## Heatmap : exclusions et départage (phase 4)
+- Exclusions sur l'**emprise rastérisée** de l'objet (points espacés de res/2 du MNT, bords
+  inclus) : *sursol* si un point a MNH > 0,5 m ; *pente* = pente du plan des moindres carrés
+  ajusté au MNT sur l'emprise > 15 % (le max de la pente locale du LiDAR 0,5 m excluait 57 % de la
+  zone test à cause du micro-relief) ; *hors_emprise* si un point sort du MNT.
+- Top 5 : score estimé (ex æquo à 0,01 point près), puis **marge d'occlusion** décroissante
+  (min sur les colonnes couvertes de l'élévation du sommet de l'occultant situé devant l'objet
+  moins celle du haut de l'objet : le mieux caché d'abord), puis distance moyenne pondérée aux
+  points de vue décroissante. Séparation minimale entre retenues : 2 × rayon circonscrit.
+  Après rendu exact, tri par score validé, ex æquo dans l'ordre du pré-classement.
+- Un score nul signifie « invisible OU hors secteur » : sur la zone test, de nombreuses positions
+  hors du secteur 150°–240° ont un score nul ; le départage favorise alors les mieux cachées.

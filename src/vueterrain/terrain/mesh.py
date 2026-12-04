@@ -23,8 +23,8 @@ from scipy.spatial import Delaunay
 
 from vueterrain.domain import Bbox, LocalFrame, Raster
 
-SEED_STEP = 8  # pas (en nœuds) du maillage grossier initial
-BLOCK = 4  # un seul sommet ajouté par bloc de BLOCK×BLOCK nœuds et par itération
+SEED_STEP = 4  # pas (en nœuds) du maillage grossier initial
+BLOCK = 3  # un seul sommet ajouté par bloc de BLOCK×BLOCK nœuds et par itération
 MAX_ITER = 24
 
 
@@ -104,8 +104,9 @@ def _triangle_valid(
         k = np.clip(np.floor(p[:, 1]).astype(np.int64), 0, cols - 1)
         keep &= cell_ok[r, k]
     # un triangle élémentaire (arête <= racine de 2 cellules) aux sommets valides est toujours gardé
-    ext = np.maximum.reduce(
-        [np.abs(a - b).max(axis=1), np.abs(b - c).max(axis=1), np.abs(c - a).max(axis=1)]
+    ext = np.maximum(
+        np.maximum(np.abs(a - b).max(axis=1), np.abs(b - c).max(axis=1)),
+        np.abs(c - a).max(axis=1),
     )
     return keep | (ext <= 1.0 + 1e-9)
 
@@ -116,7 +117,7 @@ def build_terrain_mesh(
     viewpoints_xy: Sequence[tuple[float, float]] = (),
     *,
     near_radius: float = 60.0,
-    max_error: float = 0.30,
+    max_error: float = 0.50,
     transition: float | None = None,
     decimate: bool = True,
 ) -> TerrainMesh:
@@ -288,7 +289,7 @@ def vertical_error(
     tri = Delaunay(pts)  # sert seulement à localiser ; on interpole dans les faces du maillage
     q = np.column_stack([ex[ok], ey[ok]])
     s = tri.find_simplex(q)
-    # Delaunay du maillage final == maillage (TIN) sauf triangles écartés : on contrôle l'appartenance
+    # Delaunay des sommets finaux = maillage, sauf triangles écartés : on vérifie l'appartenance
     keyset = {tuple(sorted(t)) for t in f.tolist()}
     simp = tri.simplices[np.maximum(s, 0)]
     inmesh = np.array([tuple(sorted(t)) in keyset for t in simp.tolist()]) & (s >= 0)

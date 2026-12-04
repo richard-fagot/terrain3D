@@ -139,7 +139,10 @@ class ProjectionHeatmapComputer:
             excluded[:] |= mask
 
         dtm_s = GridSampler(scene.dtm)
-        slope_s = GridSampler(slope_percent(scene.dtm))
+        # Pente = plan des moindres carrés ajusté au MNT sur l'emprise rastérisée (robuste
+        # au micro-relief du LiDAR 0,5 m, contrairement au max de la pente locale)
+        design = np.column_stack([np.ones(len(probes)), probes[:, 0], probes[:, 1]])
+        fit = np.linalg.pinv(design)  # (3, M)
         chm_s = GridSampler(scene.canopy_height())
         out_box = np.zeros(n, bool)
         steep = np.zeros(n, bool)
@@ -149,10 +152,10 @@ class ProjectionHeatmapComputer:
             sl = slice(i0, min(i0 + per, n))
             px = cx[sl, None] + probes[None, :, 0]
             py = cy[sl, None] + probes[None, :, 1]
-            out_box[sl] = np.isnan(dtm_s.nearest(px, py)).any(axis=1)
-            steep[sl] = (
-                np.nan_to_num(slope_s.nearest(px, py), nan=np.inf).max(axis=1) > max_slope_pct
-            )
+            zf = dtm_s.bilinear(px, py)
+            out_box[sl] = np.isnan(zf).any(axis=1)
+            coef = np.nan_to_num(zf, nan=0.0) @ fit.T  # (n, 3) : a, dz/dx, dz/dy
+            steep[sl] = 100.0 * np.hypot(coef[:, 1], coef[:, 2]) > max_slope_pct
             chm = np.nan_to_num(chm_s.nearest(px, py), nan=0.0)
             above[sl] = chm.max(axis=1) > self.above_ground_threshold_m
         center_z = dtm_s.bilinear(cx, cy)
@@ -398,8 +401,8 @@ def footprint_points(template: SceneObject, spacing: float) -> F64:
     xmin, ymin, xmax, ymax = poly.bounds
     nx = max(2, int(math.ceil((xmax - xmin) / spacing)) + 1)
     ny = max(2, int(math.ceil((ymax - ymin) / spacing)) + 1)
-    gx, gy = np.meshgrid(np.linspace(xmin, xmax, nx), np.linspace(ymin, ymax, ny))
-    gx, gy = gx.ravel(), gy.ravel()
+    mx, my = np.meshgrid(np.linspace(xmin, xmax, nx), np.linspace(ymin, ymax, ny))
+    gx, gy = mx.ravel(), my.ravel()
     inside = shapely.contains_xy(poly.buffer(1e-6), gx, gy)
     edges: list[F64] = []
     for a, b in zip(poly_xy, np.roll(poly_xy, -1, axis=0), strict=True):

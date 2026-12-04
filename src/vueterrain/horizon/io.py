@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,18 @@ from vueterrain.domain import REFRACTION_K, HorizonProfile, Provenance, Viewpoin
 from vueterrain.horizon.compute import NO_DATA_ELEVATION_DEG
 
 CSV_HEADER = "azimuth_deg,elevation_deg,distance_m"
+FONT_CANDIDATES = ("DejaVuSans.ttf", "LiberationSans-Regular.ttf", "Arial.ttf", "arial.ttf")
+
+
+@lru_cache(maxsize=32)
+def ui_font(size: int = 12) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Police avec accents (DejaVu Sans si installée), sinon police intégrée de Pillow."""
+    for name in FONT_CANDIDATES:
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
 
 
 def provenance_lines(provenance: Sequence[Provenance]) -> list[str]:
@@ -96,7 +109,7 @@ def horizon_to_image(
     hi = float(valid.max()) if valid.size else 1.0
     span = max(hi - lo, 0.5)
     lo, hi = lo - 0.25 * span, hi + 0.35 * span
-    font = ImageFont.load_default(size=12)
+    font = ui_font(12)
     n_attr = len(attributions)
     margin_l, margin_b = 44, 18 + 14 * n_attr
     plot_w, plot_h = width - margin_l, height - margin_b
@@ -137,8 +150,8 @@ def horizon_to_image(
         fill=(0, 0, 0),
         font=font,
     )
-    for i, a in enumerate(attributions):
-        draw.text((4, plot_h + 18 + 14 * i), a, fill=(60, 60, 60), font=font)
+    for i, line in enumerate(attributions):
+        draw.text((4, plot_h + 18 + 14 * i), line, fill=(60, 60, 60), font=font)
     return img
 
 
