@@ -9,3 +9,6 @@ out/
 sessions/
 *.egg-info/
 .coverage
+
+# échantillons volumineux de scout_sources.py (rejouables)
+data/samples/far_*

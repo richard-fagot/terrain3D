@@ -13,7 +13,7 @@ Spécification complète : `docs/SPEC.md`. Plan et statut : `docs/PLAN.md`. Déc
 
 ## Règles
 - **100 % gratuit, sans clé** : hôtes autorisés = `data.geopf.fr`, Copernicus DEM sur AWS open data
-  (`copernicus-dem-30m.s3*.amazonaws.com`), Panoramax (`api.panoramax.xyz`, `panoramax.ign.fr`),
+  (`copernicus-dem-30m.s3*.amazonaws.com`), Panoramax (`api.panoramax.xyz`, `panoramax.ign.fr`, assets sur `panoramax.openstreetmap.fr`),
   tuiles OSM (`tile.openstreetmap.org`). Aucun autre hôte réseau dans le code.
 - Ne jamais coder en dur un nom de couche IGN : lire `data/sources.json` (produit par la découverte
   GetCapabilities) ; la découverte est rejouable.
@@ -37,7 +37,7 @@ Spécification complète : `docs/SPEC.md`. Plan et statut : `docs/PLAN.md`. Déc
 ## Zone test (§7)
 - Point : 43.223504 N, 1.156199 E (Haute-Garonne) = L93 (550114.3, 6237783.3).
 - Bbox test : `550000, 6237700, 550200, 6237900` (EPSG:2154, 200 m × 200 m).
-- Zone de secours RGE ALTI : à définir par geodata-scout (zone sans LiDAR HD), voir `data/sources.json`.
+- Zone de secours (sans LiDAR HD, RGE ALTI seul) : `704200, 7059200, 704400, 7059400` (Lille), voir `data/sources.json`.
 
 ## État
 Voir `docs/PLAN.md`.
