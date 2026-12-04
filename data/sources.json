@@ -149,7 +149,7 @@
         "coarse_valid_min_m": 0.0,
         "coarse_note": "requête non native (horizon) : des pixels mixtes persistent entre valid_min_m et 0 (mesure: nodata_probe.coarse.n_between_valid_min_and_0_after_rule) ; masquer aussi < 0, erreur résiduelle possible sur les pixels de bord ; préférer la grille native",
         "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
-        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée"
+        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée du LiDAR HD (aucune valeur intermédiaire observée) ; RGE ALTI contient déjà de la contamination dans la source : voir ADR 0002 et acquisition/nodata.py"
       },
       "byte_order": "little",
       "grid_alignment": {
@@ -225,7 +225,7 @@
         "coarse_valid_min_m": 0.0,
         "coarse_note": "requête non native (horizon) : des pixels mixtes persistent entre valid_min_m et 0 (mesure: nodata_probe.coarse.n_between_valid_min_and_0_after_rule) ; masquer aussi < 0, erreur résiduelle possible sur les pixels de bord ; préférer la grille native",
         "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
-        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée"
+        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée du LiDAR HD (aucune valeur intermédiaire observée) ; RGE ALTI contient déjà de la contamination dans la source : voir ADR 0002 et acquisition/nodata.py"
       },
       "byte_order": "little",
       "grid_alignment": {
@@ -301,7 +301,7 @@
         "coarse_valid_min_m": 0.0,
         "coarse_note": "requête non native (horizon) : des pixels mixtes persistent entre valid_min_m et 0 (mesure: nodata_probe.coarse.n_between_valid_min_and_0_after_rule) ; masquer aussi < 0, erreur résiduelle possible sur les pixels de bord ; préférer la grille native",
         "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
-        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée",
+        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée du LiDAR HD (aucune valeur intermédiaire observée) ; RGE ALTI contient déjà de la contamination dans la source : voir ADR 0002 et acquisition/nodata.py",
         "sea_values": [
           0.0,
           -99999.0
@@ -375,7 +375,7 @@
         "coarse_valid_min_m": 0.0,
         "coarse_note": "requête non native (horizon) : des pixels mixtes persistent entre valid_min_m et 0 (mesure: nodata_probe.coarse.n_between_valid_min_and_0_after_rule) ; masquer aussi < 0, erreur résiduelle possible sur les pixels de bord ; préférer la grille native",
         "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
-        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée",
+        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée du LiDAR HD (aucune valeur intermédiaire observée) ; RGE ALTI contient déjà de la contamination dans la source : voir ADR 0002 et acquisition/nodata.py",
         "sea_values": [
           0.0,
           -99999.0

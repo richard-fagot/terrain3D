@@ -51,12 +51,26 @@ vérifiée à chaque exécution (index WFS vide dans bbox + 500 m, LiDAR 100 % n
   entre -9999 et -1000 (ex. -9997,46), 453 entre -1000 et -10, et 6138 pixels « mixtes » restent
   entre -10 et 0 ; RGE ALTI à 25 m : 840 / 36 / 11596 (jusqu'à -97947 et des valeurs « valides »
   vers -95 m).
-- Sur la **grille native alignée** (voir ci-dessous) : 0 valeur intermédiaire (mesuré sur les mêmes
-  bords). Donc : toujours requêter à la grille native pour le sol proche.
-- Règle lisible par code (`nodata_rule` dans `sources.json`) :
-  `nan = (a < mask_below) | (a < valid_min_m)`, avec `mask_below = -1000`, `valid_min_m = -10`,
-  puis dilatation 3×3 de `dilate_px = 1`. Pour les requêtes grossières (horizon), masquer aussi
-  `< coarse_valid_min_m = 0` ; une erreur résiduelle reste possible sur les pixels de bord.
+- Sur la **grille native alignée du LiDAR HD** (0,5 m) : 0 valeur intermédiaire (mesuré sur des
+  bords de couverture réels). Cette affirmation ne vaut **que pour le LiDAR HD** demandé à sa
+  résolution native. Pour **RGE ALTI**, la contamination existe déjà dans la source : là où la
+  mosaïque est issue d'une source à 5 m (ex. golfe du Morbihan), les pixels mixtes forment des blocs
+  de 3 à 5 px, y compris à la résolution native de la requête. Un LiDAR HD demandé à une
+  résolution non native (horizon, 1 m, …) est lui aussi interpolé par le serveur.
+- Règle de masquage, **différenciée** (implémentée dans `acquisition/nodata.py`, valeurs lues dans
+  `nodata_rule` de `sources.json`) :
+  - **LiDAR HD sur sa grille native** : `nan = (a == nodata)` (égalité exacte, `-9999`), plus les
+    non-finis. **Aucun seuil de type -10 m** : des fonds de carrière réels peuvent être sous -10 m
+    (le garde-fou `mask_below = -1000` ne concerne aucune altitude réelle). Pas de dilatation.
+  - **RGE ALTI et toute requête grossière/non native** : `nan = (a < mask_below) | (a < valid_min_m)`
+    puis dilatation carrée de `ceil(résolution source / résolution demandée)` pixels (au moins
+    `dilate_px`). La résolution source est lue localement via le WFS qualité
+    (`ELEVATIONGRIDCOVERAGE.HIGHRES.QUALITY:source_fra`, valeur la plus grossière de l'emprise) ;
+    si le WFS est indisponible, repli prudent de **5 px**. `coarse_valid_min_m = 0` n'est pas
+    appliqué globalement (mer à 0 m légitime, polders sous 0) : les pixels mixtes entre -10 et 0
+    sont couverts par la dilatation autour du nodata.
+  - La dilatation se fait sur l'emprise assemblée (pas par tuile) : aucune couture.
+- Valeurs de mer RGE ALTI : `0.0` conservé (altitude valide), `-99999` masqué.
 
 ### Grille native alignée
 Les dalles IGN ont leurs centres de pixel sur les multiples de la résolution (BBOX décalée de

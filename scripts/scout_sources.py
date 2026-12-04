@@ -322,7 +322,8 @@ def make_rule(value: float, sea: list[float] | None = None) -> dict[str, Any]:
         "préférer la grille native",
         "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
         "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la "
-        "grille native alignée où aucune valeur intermédiaire n'a été observée",
+        "grille native alignée du LiDAR HD (aucune valeur intermédiaire observée) ; RGE ALTI "
+        "contient déjà de la contamination dans la source : voir ADR 0002 et acquisition/nodata.py",
     }
     if sea is not None:
         r["sea_values"] = sea

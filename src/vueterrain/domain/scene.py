@@ -30,6 +30,7 @@ class TerrainScene:
     frame: LocalFrame
     far_dem: Raster | None = None
     ortho: Raster | None = None
+    warnings: tuple[str, ...] = ()  # avertissements d'acquisition (replis, trous, sursol absent)
 
     def __post_init__(self) -> None:
         if self.dtm.shape != self.dsm.shape or self.dtm.transform != self.dsm.transform:

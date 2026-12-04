@@ -31,7 +31,9 @@ ProgressCallback = Callable[[str, float], None]  # (étape, fraction 0..1)
 class ElevationProvider(Protocol):
     """Fournit un raster d'altitude float32 (NaN = nodata) en EPSG:2154.
 
-    Le raster retourné couvre `bbox.snap(resolution)` au pas `resolution`.
+    Le raster retourné couvre au moins `bbox.snap(resolution)` au pas `resolution`
+    (`raster.bbox ⊇ bbox.snap(resolution)`). Pour l'altimétrie IGN, la grille native a ses bords
+    en (n + ½)·res : le raster peut donc déborder d'un pixel par axe (ADR 0005).
     `Raster.provenance` décrit la/les source(s) effectivement utilisées (replis inclus).
     """
 
