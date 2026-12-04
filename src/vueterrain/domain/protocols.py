@@ -77,7 +77,10 @@ class PanoramaRenderer(Protocol):
         objects: Sequence[SceneObject] = (),
         horizon: HorizonProfile | None = None,
         with_color: bool = True,
-    ) -> PanoramaBuffers: ...
+        far_dems: Sequence[Raster] | None = None,
+    ) -> PanoramaBuffers:
+        """`far_dems` : cascade lointaine explicite ; défaut `(*scene.mid_dems, scene.far_dem)`."""
+        ...
 
     def composite_objects(
         self,

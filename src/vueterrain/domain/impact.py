@@ -76,6 +76,8 @@ class CandidatePosition:
     y: float
     score: float  # score combiné multi-points de vue (0-100, plus bas = moins gênant)
     validated_score: float | None = None  # après rendu complet (top-N)
+    occlusion_margin_deg: float | None = None  # marge angulaire sous la ligne de masque
+    in_sector: bool | None = None  # objet dans un secteur d'intérêt (poids > 0) pour un PV
 
 
 @dataclass(slots=True)

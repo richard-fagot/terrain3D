@@ -26,6 +26,7 @@ class TerrainScene:
       contenir des NaN (mer sans dalle Copernicus).
     * ortho : RGB uint8, résolution propre, emprise exacte `bbox.snap(res_ortho)` (donc
       légèrement plus petite que dtm/dsm).
+    * mid_dems : DEM intermédiaires (anneau 0,1–quelques km), du plus fin au plus grossier.
     * warnings : avertissements d'acquisition dédoublonnés (replis, raccords, sursol absent).
     """
 
@@ -35,6 +36,9 @@ class TerrainScene:
     frame: LocalFrame
     far_dem: Raster | None = None
     ortho: Raster | None = None
+    # DEM intermédiaires entre la scène proche et `far_dem`, du plus fin au plus grossier
+    # (ex. MNS LiDAR 5 m sur 2 km). Cascade de rendu = (*mid_dems, far_dem). ADR 0006.
+    mid_dems: tuple[Raster, ...] = ()
     warnings: tuple[str, ...] = ()  # avertissements d'acquisition (replis, trous, sursol absent)
 
     def __post_init__(self) -> None:

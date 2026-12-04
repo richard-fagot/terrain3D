@@ -9,7 +9,7 @@ Légende statut : ⬜ à faire · 🟡 en cours · ✅ terminé (gate passé) ·
 | 2a | Moteur panorama + tests analytiques (synthétique) | viewshed-architect | `horizon/`, `viewshed/` (rendu, métriques), ADR moteur + score | 4 tests de référence §4 verts | ✅ |
 | 2b | Acquisition complète (cache, replis, trous) | acquisition-dev | `acquisition/` + tests | zone test téléchargée, trous détectés, cache efficace | 🟡 |
 | 3 | Terrain 3D texturé + exports | terrain-dev | `terrain/`, `export/`, script Blender | GLB ouvert par Blender ET F3D (capture CLI) | 🟡 |
-| 4 | Horizon lointain + rendu réel + métriques + heatmap | viewshed-architect | panorama réel, CSV horizon, heatmap | panorama réel produit, horizon cohérent (Panoramax si dispo) | 🟡 |
+| 4 | Horizon lointain + rendu réel + métriques + heatmap | viewshed-architect | panorama réel, CSV horizon, heatmap | panorama réel produit, horizon cohérent (Panoramax si dispo) | ✅ (passe de finition en cours) |
 | 5 | UI Streamlit + CLI | ui-dev | `app/`, `cli.py` | parcours complet sans code | ⬜ |
 | 6 | Documentation et attributions | docs-writer | README, guide, attributions | README installation en 3 commandes | ⬜ |
 | 7 | Revue finale | reviewer | rapport de revue | aucun point bloquant | ⬜ |
@@ -35,6 +35,15 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
   par mesures indépendantes (écart 0,0 m aux dalles officielles). **Arbitrage orchestrateur** : les
   corrections sont internes à `acquisition/` sans changement d'API ; les phases 3 et 4 démarrent en
   parallèle sur l'API `acquire()` pendant la correction. Le gate 2b reste à valider avant le gate 3/4.
+
+- Phase 4 : gate validé (horizon contrôlé indépendamment à ±0,07° sur 4 sommets pyrénéens).
+  **Arbitrage orchestrateur (point 4 de revue)** : le parcours par défaut doit reproduire le résultat
+  validé → `TerrainScene.mid_dems` (domaine) + `acquire()` fournit par défaut un anneau
+  intermédiaire MNS LiDAR HD à 5 m sur ~2 km (repli RGE ALTI 5 m) et `far_dem` RGE ALTI 100 km
+  à 50 m (ADR 0006 → acceptée). Le MNS sur l'anneau intermédiaire répond au point 3 (haies et bois
+  entre 0,1 et 2 km). Passe de finition 4 (nord Lambert-93 documenté + cap Panoramax corrigé de la
+  convergence, conclusion Panoramax honnête, section « Limites et précision », lisibilité du top 5).
+- Phase 3 : texture Blender vérifiée (vue d'ensemble) ; gate en revue.
 
 ## Dette reportée (mineurs de revue)
 - Phase 2b (acquisition-dev) : règle nodata différenciée (LiDAR natif : égalité exacte -9999, pas de
