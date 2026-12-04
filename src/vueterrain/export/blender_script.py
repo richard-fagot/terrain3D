@@ -84,7 +84,8 @@ def make_camera(
 
 def setup_world() -> None:
     world = bpy.data.worlds.new("VueTerrainSky")
-    world.use_nodes = True
+    if bpy.app.version < (5, 0, 0):  # Blender 5 : arbre de nœuds toujours présent
+        world.use_nodes = True
     nt = world.node_tree
     bg = nt.nodes.get("Background")
     try:
@@ -100,6 +101,39 @@ def setup_world() -> None:
         bg.inputs["Color"].default_value = (0.55, 0.7, 0.95, 1.0)
     bg.inputs["Strength"].default_value = 0.2
     bpy.context.scene.world = world
+
+
+def terrain_bounds() -> tuple[Vector, Vector, float]:
+    """(min, max) en coordonnées monde Blender des maillages importés + altitude min du bord."""
+    pts = []
+    for o in bpy.context.scene.objects:
+        if o.type == "MESH":
+            pts.extend(o.matrix_world @ v.co for v in o.data.vertices)
+    lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    tol = 0.6
+    edge = [
+        p.z
+        for p in pts
+        if min(abs(p.x - lo.x), abs(p.x - hi.x), abs(p.y - lo.y), abs(p.y - hi.y)) < tol
+    ]
+    return lo, hi, min(edge) if edge else lo.z
+
+
+def add_ground_plane(z: float, size: float = 40000.0) -> None:
+    """Grand plan de sol neutre sous le bord du terrain : remplace le fond sombre sous l'horizon."""
+    me = bpy.data.meshes.new("Sol")
+    h = size / 2
+    me.from_pydata([(-h, -h, z), (h, -h, z), (h, h, z), (-h, h, z)], [], [(0, 1, 2, 3)])
+    obj = bpy.data.objects.new("Sol", me)
+    bpy.context.scene.collection.objects.link(obj)
+    mat = bpy.data.materials.new("SolNeutre")
+    if bpy.app.version < (5, 0, 0):
+        mat.use_nodes = True
+    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.14, 0.16, 0.09, 1.0)
+    bsdf.inputs["Roughness"].default_value = 1.0
+    me.materials.append(mat)
 
 
 def heading_for(vp: dict, forced: float | None) -> float:
@@ -151,18 +185,37 @@ def main() -> None:
     sun.rotation_mode = "QUATERNION"
     sun.rotation_quaternion = sun_rotation(200.0, 45.0)
 
+    lo, hi, edge_z = terrain_bounds()
+    add_ground_plane(edge_z - 0.05)
     vps = meta.get("viewpoints", [])
     if a.viewpoint:
         vps = [v for v in vps if v["id"] == a.viewpoint]
     if not vps:
         print("[import_blender] aucun point de vue dans metadata.json : pas de caméra créée")
     first = None
+    centre = (lo + hi) / 2
+    span = max(hi.x - lo.x, hi.y - lo.y)
+    over = make_camera(
+        "Vue_ensemble", (centre.x, centre.y - 0.9 * span, hi.z + 0.8 * span), 0.0, 0.0, pano=False
+    )
+    over.rotation_euler = (math.radians(48.0), 0.0, 0.0)  # depuis le sud, regarde vers le nord
+    over.data.clip_end = 100000.0
+    first = over
+    if a.render:
+        (folder / "renders").mkdir(exist_ok=True)
+        render_to(
+            scene,
+            over,
+            folder / "renders" / "render_overview.png",
+            a.width,
+            a.width * 9 // 16,
+            a.samples,
+        )
     for vp in vps:
         loc = (float(vp["x_local"]), float(vp["y_local"]), float(vp["eye_z_local"]))
         az = heading_for(vp, a.azimuth)
         persp = make_camera(f"Cam_{vp['id']}", loc, az, 0.0, pano=False)
         pano = make_camera(f"Pano_{vp['id']}", loc, 180.0, 0.0, pano=True)  # colonne 0 = nord
-        first = first or persp
         print(f"[import_blender] {vp['id']} : œil local {loc}, visée {az:.0f}°")
         if a.render:
             out = folder / "renders"

@@ -25,6 +25,7 @@ VIRTUAL_ENV="$WORK/bpyenv" uv pip install -q bpy
 "$WORK/bpyenv/bin/python" scripts/bpy_run_import.py "$EXPORT" --render --samples 16 \
   --width 960 --pano-width 2048
 cp "$EXPORT"/renders/render_*_persp.png "$CAPS/blender_perspective.png"
+cp "$EXPORT"/renders/render_overview.png "$CAPS/blender_overview.png"
 cp "$EXPORT"/renders/render_*_pano.png "$CAPS/blender_panorama.png"
-uv run python scripts/shrink_captures.py "$CAPS"/f3d_terrain.png "$CAPS"/blender_perspective.png "$CAPS"/blender_panorama.png
+uv run python scripts/shrink_captures.py "$CAPS"/f3d_terrain.png "$CAPS"/blender_perspective.png "$CAPS"/blender_panorama.png "$CAPS"/blender_overview.png
 echo "OK : captures dans $CAPS"
