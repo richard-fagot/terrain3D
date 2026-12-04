@@ -153,13 +153,15 @@ class RayMarchRenderer:
             buf = self.composite_objects(buf, scene, vp, objects, with_color, copy=False)
         return buf
 
-    def far_horizon(self, scene: TerrainScene, viewpoint: Viewpoint, az_step_deg: float):
+    def far_horizon(
+        self, scene: TerrainScene, viewpoint: Viewpoint, az_step_deg: float
+    ) -> HorizonProfile | None:
         """Horizon lointain calculé sur `scene.far_dem`, en ignorant la zone proche."""
         if scene.far_dem is None:
             return None
         vp = place_viewpoint(scene, viewpoint)
         n = int(round(360.0 / az_step_deg))
-        az = np.arange(n) * az_step_deg
+        az = np.arange(n, dtype=np.float64) * az_step_deg
         dmin = exit_distance(scene.bbox, vp.x, vp.y, az)
         return self.horizon_computer.compute(
             scene.far_dem, vp, az_step_deg, self.far_max_distance_m, min_distance_m=dmin
@@ -262,9 +264,7 @@ class RayMarchRenderer:
             hz_d = horizon.distances_m[np.where(pick_prev, prev, idx)]
             exit_d = exit_distance(bb, vp.x, vp.y, az)
             col_ok = (hz_el > NO_DATA_ELEVATION_DEG) & (hz_d > exit_d)
-            far = (
-                (ids == SurfaceClass.SKY) & col_ok[:, None] & (el[None, :] <= hz_el[:, None])
-            )
+            far = (ids == SurfaceClass.SKY) & col_ok[:, None] & (el[None, :] <= hz_el[:, None])
             ids[far] = SurfaceClass.FAR_HORIZON
             far_depth = hz_d[:, None] / np.cos(el_rad)[None, :]
             depth = np.where(far, far_depth, depth)

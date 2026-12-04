@@ -51,7 +51,10 @@ class HorizonComputer(Protocol):
         viewpoint: Viewpoint,
         az_step_deg: float = 0.1,
         max_distance_m: float = 50_000.0,
-    ) -> HorizonProfile: ...
+        min_distance_m: float = 0.0,
+    ) -> HorizonProfile:
+        """`min_distance_m` : ignore la zone proche (déjà rendue finement par le panorama)."""
+        ...
 
 
 @runtime_checkable
@@ -71,6 +74,18 @@ class PanoramaRenderer(Protocol):
         horizon: HorizonProfile | None = None,
         with_color: bool = True,
     ) -> PanoramaBuffers: ...
+
+    def composite_objects(
+        self,
+        reference: PanoramaBuffers,
+        scene: TerrainScene,
+        viewpoint: Viewpoint,
+        objects: Sequence[SceneObject],
+        with_color: bool = True,
+        copy: bool = True,
+    ) -> PanoramaBuffers:
+        """Ajoute les objets à un rendu de référence sans re-rendre le terrain."""
+        ...
 
 
 @runtime_checkable

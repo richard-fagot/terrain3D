@@ -49,7 +49,9 @@ def gaussian_hill(
     return raster_from_function(bbox, res, gaussian_hill_fn(cx, cy, height, sigma, base_z))
 
 
-def cone_fn(cx: float, cy: float, height: float, base_radius: float, base_z: float = 0.0) -> HeightFn:
+def cone_fn(
+    cx: float, cy: float, height: float, base_radius: float, base_z: float = 0.0
+) -> HeightFn:
     def fn(X: NDArray[np.float64], Y: NDArray[np.float64]) -> NDArray[np.float64]:
         r = np.hypot(X - cx, Y - cy)
         return np.asarray(base_z + height * np.clip(1.0 - r / base_radius, 0.0, None))
@@ -123,8 +125,10 @@ def flat_scene(half_size: float = 100.0, res: float = 0.5, z: float = 0.0) -> Te
     return make_scene(flat(Bbox.around(0.0, 0.0, half_size), res, z))
 
 
-def add_block(raster: Raster, xmin: float, ymin: float, xmax: float, ymax: float, dz: float) -> None:
+def add_block(
+    raster: Raster, xmin: float, ymin: float, xmax: float, ymax: float, dz: float
+) -> None:
     """Ajoute `dz` (sursol, ex. haie) dans un rectangle, en place."""
     X, Y = raster.cell_centers()
-    m = (X >= xmin) & (X <= xmax) & (Y >= ymin) & (Y <= ymax)
+    m = (xmin <= X) & (xmax >= X) & (ymin <= Y) & (ymax >= Y)
     raster.data[m] += np.float32(dz)

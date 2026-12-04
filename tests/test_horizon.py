@@ -15,8 +15,8 @@ from vueterrain.horizon import (
     RayHorizonComputer,
     curvature_drop,
     horizon_to_png,
-    read_horizon_csv,
     ray_distances,
+    read_horizon_csv,
     write_horizon_csv,
 )
 

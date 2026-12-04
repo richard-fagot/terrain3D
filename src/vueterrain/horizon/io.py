@@ -40,9 +40,7 @@ def read_horizon_csv(
 
 def horizon_to_image(profile: HorizonProfile, width: int = 1800, height: int = 360) -> Image.Image:
     """Silhouette d'horizon (azimut 0 à gauche, nord) sur fond de ciel, graduée tous les 30°."""
-    el = np.where(
-        profile.elevations_deg <= NO_DATA_ELEVATION_DEG, np.nan, profile.elevations_deg
-    )
+    el = np.where(profile.elevations_deg <= NO_DATA_ELEVATION_DEG, np.nan, profile.elevations_deg)
     valid = el[np.isfinite(el)]
     lo = float(valid.min()) if valid.size else -1.0
     hi = float(valid.max()) if valid.size else 1.0

@@ -1,0 +1,115 @@
+"""Carte de chaleur (projection des coins, sans re-rendu) sur terrain synthétique."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from tests import synthetic
+from vueterrain.domain import (
+    Bbox,
+    ImpactParams,
+    ObjectShape,
+    PanoramaSpec,
+    SceneObject,
+    Viewpoint,
+)
+from vueterrain.domain.protocols import HeatmapComputer
+from vueterrain.viewshed import PanoramaImpactEvaluator, ProjectionHeatmapComputer, RayMarchRenderer
+
+SPEC = PanoramaSpec()
+SHELTER = SceneObject("abri", ObjectShape.BOX, 0.0, 0.0, height=2.3, width=3.0, depth=2.0)
+
+
+def value_at(result, x: float, y: float) -> float:
+    r, c = result.raster.transform.xy_to_rc(x, y)
+    return float(result.raster.data[int(round(float(r))), int(round(float(c)))])
+
+
+@pytest.fixture(scope="module")
+def hill_case():
+    """P en (-50, 0) ; colline gaussienne (15 m) en (0, 0) ; haie de 3 m au sud."""
+    bb = Bbox(-60, -40, 60, 40)
+    dtm = synthetic.gaussian_hill(bb, 0.5, 0.0, 0.0, 15.0, 7.0)
+    dsm = synthetic.gaussian_hill(bb, 0.5, 0.0, 0.0, 15.0, 7.0)
+    synthetic.add_block(dsm, -20, -35, 20, -33, 3.0)
+    scene = synthetic.make_scene(dtm, dsm)
+    vp = Viewpoint("P", -50.0, 0.0, eye_height=1.1, ground_z=0.0)
+    renderer = RayMarchRenderer()
+    ref = renderer.render(scene, vp, SPEC, with_color=False)
+    hm = ProjectionHeatmapComputer(renderer=renderer)
+    res = hm.compute(scene, SHELTER, [vp], [ref], ImpactParams())
+    return scene, vp, ref, renderer, res
+
+
+def test_protocol():
+    assert isinstance(ProjectionHeatmapComputer(), HeatmapComputer)
+
+
+def test_hidden_position_better_than_open_view(hill_case):
+    _, _, _, _, res = hill_case
+    hidden = value_at(res, 35.0, 0.0)  # derrière la colline
+    open_view = value_at(res, -30.0, 20.0)  # en pleine vue, à 28 m
+    assert not math.isnan(hidden) and not math.isnan(open_view)
+    assert hidden < 1.0
+    assert open_view > 10.0
+    assert hidden < open_view
+
+
+def test_exclusions(hill_case):
+    _, _, _, _, res = hill_case
+    assert res.raster.res == pytest.approx(1.0)
+    assert res.raster.shape == (80, 120)
+    assert math.isnan(value_at(res, 5.0, 0.0))  # flanc de colline (pente > 15 %)
+    assert math.isnan(value_at(res, 0.0, -34.0))  # haie (sursol)
+    assert math.isnan(value_at(res, -50.0, 0.0))  # sur le point de vue
+    assert res.excluded_reasons.get("pente", 0) > 0
+    assert res.excluded_reasons.get("sursol", 0) > 0
+    assert np.isfinite(res.raster.data).sum() > 5000
+
+
+def test_best_positions_validated(hill_case):
+    _, _, _, _, res = hill_case
+    assert len(res.best) == 5
+    for b in res.best:
+        assert b.validated_score is not None
+        assert b.score < 1.0 and b.validated_score < 1.0
+    assert res.object_id == "abri"
+
+
+def test_projection_matches_full_render(hill_case):
+    """Le score estimé par projection des coins suit le score du rendu complet."""
+    scene, vp, ref, renderer, res = hill_case
+    ev = PanoramaImpactEvaluator()
+    for x, y in [(-29.5, 20.5), (-19.5, -14.5), (-44.5, 24.5), (20.5, 30.5)]:
+        obj = SHELTER.moved_to(x, y, base_z=scene.ground_z(x, y))
+        out = renderer.composite_objects(ref, scene, vp, [obj], with_color=False)
+        full = ev.evaluate(ref, out, [obj], vp, ImpactParams())[0].score
+        est = value_at(res, x, y)
+        assert est == pytest.approx(full, abs=max(3.0, 0.15 * full))
+
+
+def test_heatmap_north_wrap_and_multi_viewpoint():
+    """Objet au nord du PV (passage 0/360) ; multi-PV = moyenne pondérée par `weight`."""
+    scene = synthetic.flat_scene(half_size=20.0, res=0.5)
+    renderer = RayMarchRenderer()
+    v1 = Viewpoint("A", 0.0, -15.0, ground_z=0.0, weight=3.0)
+    v2 = Viewpoint("B", 0.0, 15.0, ground_z=0.0, weight=1.0)
+    r1 = renderer.render(scene, v1, SPEC, with_color=False)
+    r2 = renderer.render(scene, v2, SPEC, with_color=False)
+    hm = ProjectionHeatmapComputer(renderer=renderer)
+    p = ImpactParams()
+    s1 = hm.compute(scene, SHELTER, [v1], [r1], p)
+    s2 = hm.compute(scene, SHELTER, [v2], [r2], p)
+    both = hm.compute(scene, SHELTER, [v1, v2], [r1, r2], p)
+    expected = (3.0 * s1.raster.data + 1.0 * s2.raster.data) / 4.0
+    assert np.allclose(both.raster.data, expected, equal_nan=True)
+    # Position plein nord de A (azimut 0) : estimation = rendu complet
+    obj = SHELTER.moved_to(0.5, -4.5, base_z=0.0)
+    out = renderer.composite_objects(r1, scene, v1, [obj], with_color=False)
+    assert out.object_mask(0)[:, 0].any() and out.object_mask(0)[:, -1].any()
+    full = PanoramaImpactEvaluator().evaluate(r1, out, [obj], v1, p)[0].score
+    assert value_at(s1, 0.5, -4.5) == pytest.approx(full, abs=max(3.0, 0.1 * full))
+    assert full > 20.0

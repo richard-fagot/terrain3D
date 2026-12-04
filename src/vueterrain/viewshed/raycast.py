@@ -175,7 +175,7 @@ def object_window(
     az = np.degrees(np.arctan2(poly[:, 0], poly[:, 1]))
     az_c = math.degrees(math.atan2(poly[:, 0].mean(), poly[:, 1].mean()))
     rel = np.mod(az - az_c + 180.0, 360.0) - 180.0
-    a0, a1 = az_c + rel.min(), az_c + rel.max()
+    a0, a1 = az_c + float(np.min(rel)), az_c + float(np.max(rel))
     if a1 - a0 >= 360.0 - 2 * spec.az_res_deg:
         cols = all_cols
     else:

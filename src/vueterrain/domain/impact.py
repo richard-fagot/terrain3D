@@ -36,13 +36,15 @@ class ImpactParams:
     """Paramètres du score (formule : voir docs/adr, ADR « score d'impact »)."""
 
     landscape_depth_m: float = 150.0  # au-delà = « paysage »
-    sector_falloff_deg: float = 30.0
+    sector_falloff_deg: float = 30.0  # défaut pour les secteurs créés par l'UI/CLI
     # Pondérations des composantes du score (somme normalisée à l'usage).
     w_landscape: float = 0.5
     w_horizon: float = 0.3
     w_solid_angle: float = 0.2
     # Angle solide qui donne la composante « emprise » = 1 (saturation), en sr.
     solid_angle_saturation_sr: float = 0.05
+    # Longueur de ligne d'horizon masquée (°, pondérée secteur) qui donne la composante = 1.
+    horizon_saturation_deg: float = 10.0
 
 
 @dataclass(frozen=True, slots=True)

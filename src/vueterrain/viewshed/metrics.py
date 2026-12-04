@@ -36,7 +36,7 @@ from vueterrain.domain import (
 )
 
 F64 = NDArray[np.float64]
-DEFAULT_HORIZON_SATURATION_DEG = 10.0
+DEFAULT_HORIZON_SATURATION_DEG = ImpactParams().horizon_saturation_deg  # compat
 
 
 def impact_score(
@@ -44,13 +44,14 @@ def impact_score(
     weighted_landscape_sr: float,
     weighted_horizon_deg: float,
     params: ImpactParams,
-    horizon_saturation_deg: float = DEFAULT_HORIZON_SATURATION_DEG,
+    horizon_saturation_deg: float | None = None,
 ) -> float:
     """Score 0-100 à partir des trois grandeurs pondérées secteur (voir ADR 0004)."""
     sat = params.solid_angle_saturation_sr
     c_s = min(1.0, weighted_solid_angle_sr / sat) if sat > 0 else 0.0
     c_l = min(1.0, weighted_landscape_sr / sat) if sat > 0 else 0.0
-    c_h = min(1.0, weighted_horizon_deg / horizon_saturation_deg)
+    h_sat = horizon_saturation_deg or params.horizon_saturation_deg
+    c_h = min(1.0, weighted_horizon_deg / h_sat)
     wsum = params.w_landscape + params.w_horizon + params.w_solid_angle
     if wsum <= 0:
         return 0.0
@@ -106,9 +107,6 @@ def circular_extent_cols(cols: NDArray[np.int64], width: int) -> int:
 class PanoramaImpactEvaluator:
     """Implémentation de `ImpactEvaluator` par lecture des buffers (ADR 0004)."""
 
-    def __init__(self, horizon_saturation_deg: float = DEFAULT_HORIZON_SATURATION_DEG) -> None:
-        self.horizon_saturation_deg = horizon_saturation_deg
-
     def evaluate(
         self,
         reference: PanoramaBuffers,
@@ -154,10 +152,10 @@ class PanoramaImpactEvaluator:
         hor_w_cols = float(stats.col_weight[hcols].sum())
         hor_w_deg = hor_w_cols * spec.az_res_deg
         az_ext = circular_extent_cols(cols, spec.width) * spec.az_res_deg
-        el_ext = (rows.max() - rows.min() + 1) * spec.el_res_deg
+        el_ext = (int(np.max(rows)) - int(np.min(rows)) + 1) * spec.el_res_deg
         land_frac = land_w / stats.landscape_total_w if stats.landscape_total_w > 0 else 0.0
         hor_frac = hor_w_cols / stats.horizon_total_w if stats.horizon_total_w > 0 else 0.0
-        score = impact_score(solid_w, land_w, hor_w_deg, params, self.horizon_saturation_deg)
+        score = impact_score(solid_w, land_w, hor_w_deg, params)
         return ObjectMetrics(
             object_id=object_id,
             viewpoint_id=viewpoint_id,
