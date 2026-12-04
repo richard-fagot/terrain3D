@@ -1,7 +1,7 @@
 {
   "generated_by": "scripts/scout_sources.py",
   "discovered": "2026-12-04",
-  "user_agent": "VueTerrain-scout/0.1 (+recherche geodata; contact: aucun)",
+  "user_agent": "VueTerrain-scout/0.1 (+recherche geodata)",
   "test_zone": {
     "bbox_l93": [
       550000.0,
@@ -20,18 +20,18 @@
     "lidar_hd": true,
     "lidar_tiles": [
       {
-        "name": "0549-6238",
-        "mission": "22LHD1IQ",
-        "acquisition": "2022-06-01Z",
-        "edition": "2024-12-20Z",
+        "coordonnees_nw": "0549-6238",
+        "code_mission": "22LHD1IQ",
+        "date_debut_acquisition": "2022-06-01Z",
+        "date_edition": "2024-12-20Z",
         "url_mnt": "https://data.geopf.fr/wms-r?SERVICE=WMS&VERSION=1.3.0&EXCEPTIONS=text/xml&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&FORMAT=image/geotiff&STYLES=&CRS=EPSG:2154&BBOX=548999.75,6237000.25,549999.75,6238000.25&WIDTH=2000&HEIGHT=2000&FILENAME=LHD_FXX_0549_6238_MNT_O_0M50_LAMB93_IGN69.tif",
         "url_mns": "https://data.geopf.fr/wms-r?SERVICE=WMS&VERSION=1.3.0&EXCEPTIONS=text/xml&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&FORMAT=image/geotiff&STYLES=&CRS=EPSG:2154&BBOX=548999.75,6237000.25,549999.75,6238000.25&WIDTH=2000&HEIGHT=2000&FILENAME=LHD_FXX_0549_6238_MNS_O_0M50_LAMB93_IGN69.tif"
       },
       {
-        "name": "0550-6238",
-        "mission": "22LHD1IQ",
-        "acquisition": "2022-06-01Z",
-        "edition": "2024-12-20Z",
+        "coordonnees_nw": "0550-6238",
+        "code_mission": "22LHD1IQ",
+        "date_debut_acquisition": "2022-06-01Z",
+        "date_edition": "2024-12-20Z",
         "url_mnt": "https://data.geopf.fr/wms-r?SERVICE=WMS&VERSION=1.3.0&EXCEPTIONS=text/xml&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&FORMAT=image/geotiff&STYLES=&CRS=EPSG:2154&BBOX=549999.75,6237000.25,550999.75,6238000.25&WIDTH=2000&HEIGHT=2000&FILENAME=LHD_FXX_0550_6238_MNT_O_0M50_LAMB93_IGN69.tif",
         "url_mns": "https://data.geopf.fr/wms-r?SERVICE=WMS&VERSION=1.3.0&EXCEPTIONS=text/xml&REQUEST=GetMap&LAYERS=IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93&FORMAT=image/geotiff&STYLES=&CRS=EPSG:2154&BBOX=549999.75,6237000.25,550999.75,6238000.25&WIDTH=2000&HEIGHT=2000&FILENAME=LHD_FXX_0550_6238_MNS_O_0M50_LAMB93_IGN69.tif"
       }
@@ -47,7 +47,26 @@
       7059400.0
     ],
     "lidar_hd": false,
-    "place": "Lille (Nord), hors couverture LiDAR HD à la date de découverte",
+    "scan": [
+      {
+        "bbox_l93": [
+          704200.0,
+          7059200.0,
+          704400.0,
+          7059400.0
+        ],
+        "lidar_tiles_in_bbox_plus_500m": 0
+      },
+      {
+        "bbox_l93": [
+          730000.0,
+          7030000.0,
+          730200.0,
+          7030200.0
+        ],
+        "lidar_tiles_in_bbox_plus_500m": 4
+      }
+    ],
     "lidar_layer_returns": {
       "nodata_fraction": 1.0,
       "min": null,
@@ -55,165 +74,306 @@
       "mean": null
     },
     "rgealti_returns": {
-      "bil_byte_order": "little",
-      "bil_equals_geotiff": true,
-      "size_px": [
-        200,
-        200
-      ],
-      "geotiff_dtype": "float32",
-      "geotiff_nodata": -99999.0,
-      "geotiff_crs": "PROJCS[\"EPSG:2154\",GEOGCS[\"unknown\",DATU",
-      "geotiff_res": [
-        1.0,
-        1.0
-      ],
       "nodata_fraction": 0.0,
       "min": 14.36,
       "max": 21.67,
       "mean": 20.7
     },
-    "scan_tiles_count_by_city": {
-      "Lille": 0,
-      "Dunkerque": 2,
-      "Amiens": 4,
-      "Calais": 2,
-      "Valenciennes": 0
-    }
+    "rgealti_source_resolution": [
+      {
+        "resolution": "1 m",
+        "origine": "Laser topo et laser topo/bathy",
+        "precision": "Emq < 30 cm"
+      }
+    ],
+    "note": "couverture LiDAR HD évolutive : revérifiée à chaque exécution"
   },
-  "lidar_hd_index": {
-    "service": "WFS 2.0.0",
-    "url": "https://data.geopf.fr/wfs/ows",
-    "typename": "IGNF_LIDAR-HD_METADONNEE:metadata",
-    "note": "1 entité = dalle 1 km ; BBOX=...,EPSG:2154 ; 0 entité = pas de LiDAR HD ; champs url_mnt/url_mns = GetMap WMS-R GeoTIFF 2000x2000 (pas 0,5 m) de la dalle"
+  "wfs_services": {
+    "lidar_hd_index": {
+      "url": "https://data.geopf.fr/wfs/ows",
+      "typename": "IGNF_LIDAR-HD_METADONNEE:metadata",
+      "version": "2.0.0",
+      "usage": "GetFeature BBOX=x0,y0,x1,y1,EPSG:2154 ; 0 entité = pas de LiDAR HD ; propriétés url_mnt/url_mns = GetMap WMS-R de la dalle 1 km"
+    },
+    "rgealti_quality": {
+      "url": "https://data.geopf.fr/wfs/ows",
+      "typename": "ELEVATIONGRIDCOVERAGE.HIGHRES.QUALITY:source_fra",
+      "fields": [
+        "resolution",
+        "origine",
+        "precision"
+      ],
+      "usage": "même GetFeature : donne la résolution source réelle de RGE ALTI (1 m / 5 m...) ; la requête WMS reste interpolée à la taille demandée"
+    }
   },
   "needs": {
     "dtm_near": {
       "service": "WMS-R 1.3.0",
       "url": "https://data.geopf.fr/wms-r/wms",
       "crs": "EPSG:2154",
+      "crs_override": "EPSG:2154",
+      "max_side_px": 5010,
+      "recommended_max_side_px": 2048,
       "license": "Licence Ouverte Etalab 2.0",
+      "license_url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
       "attribution": "© IGN – Licence Ouverte Etalab 2.0",
       "discovered": "2026-12-04",
+      "keywords": [
+        "LIDAR-HD",
+        "MNT",
+        "ELEVATIONGRIDCOVERAGE",
+        "LAMB93"
+      ],
+      "exclude": [
+        "SHADOW",
+        "MIXED",
+        "WGS84",
+        "RGR92",
+        "HYPSO"
+      ],
+      "selection_criterion": "projection native Lambert-93 ; nom le plus court",
+      "candidates": [
+        "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93"
+      ],
       "layer": "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
       "format": "image/x-bil;bits=32",
       "alt_format": "image/geotiff",
       "native_resolution_m": 0.5,
+      "requested_resolution_m": 0.5,
       "nodata": -9999.0,
+      "nodata_rule": {
+        "value": -9999.0,
+        "mask_below": -1000.0,
+        "valid_min_m": -10.0,
+        "dilate_px": 1,
+        "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
+        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée"
+      },
       "byte_order": "little",
-      "max_pixels_per_request": 25100100,
-      "recommended_max_side_px": 2048,
-      "keywords": [
-        "LIDAR-HD",
-        "MNT",
-        "LAMB93"
-      ],
-      "notes": "Sol nu LiDAR HD. Pas natif 0,5 m (noeuds sur coordonnees entieres : les dalles IGN utilisent BBOX decalee de +0,25 m, ex. 548999.75..549999.75). Hors couverture : tout a -9999. WMS limite a 5010 px/cote (5011 = erreur)."
+      "grid_alignment": {
+        "rule": "centres de pixel sur les multiples de res",
+        "bbox_x": "minx = round(x/res)*res - res/2 ; maxx = minx + w*res",
+        "bbox_y": "maxy = round(y/res)*res + res/2 ; miny = maxy - h*res",
+        "shift_vs_nominal": "-res/2 en X, +res/2 en Y",
+        "python": "scripts/scout_sources.py::aligned_grid",
+        "verified": {
+          "tile_bbox": [
+            548999.75,
+            6237000.25,
+            549999.75,
+            6238000.25
+          ],
+          "tile_px": [
+            2000,
+            2000
+          ],
+          "tile_filename": "LHD_FXX_0549_6238_MNT_O_0M50_LAMB93_IGN69.tif",
+          "native_res_from_filename_m": 0.5,
+          "aligned_bbox": [
+            549099.75,
+            6237700.25,
+            549299.75,
+            6237900.25
+          ],
+          "max_abs_diff_aligned_vs_tile": 0.0,
+          "max_abs_diff_unaligned_vs_tile": 1.351837158203125
+        }
+      },
+      "notes": "BIL sans géoréférencement : transform = rasterio.transform.from_bounds(*bbox, w, h). GeoTIFF serveur : WKT GEOGCS['unknown'], to_epsg()=None -> forcer crs_override."
     },
     "dsm_near": {
       "service": "WMS-R 1.3.0",
       "url": "https://data.geopf.fr/wms-r/wms",
       "crs": "EPSG:2154",
+      "crs_override": "EPSG:2154",
+      "max_side_px": 5010,
+      "recommended_max_side_px": 2048,
       "license": "Licence Ouverte Etalab 2.0",
+      "license_url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
       "attribution": "© IGN – Licence Ouverte Etalab 2.0",
       "discovered": "2026-12-04",
+      "keywords": [
+        "LIDAR-HD",
+        "MNS",
+        "ELEVATIONGRIDCOVERAGE",
+        "LAMB93"
+      ],
+      "exclude": [
+        "SHADOW",
+        "MIXED",
+        "WGS84",
+        "RGR92",
+        "HYPSO"
+      ],
+      "selection_criterion": "projection native Lambert-93 ; nom le plus court",
+      "candidates": [
+        "IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93"
+      ],
       "layer": "IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
       "format": "image/x-bil;bits=32",
       "alt_format": "image/geotiff",
       "native_resolution_m": 0.5,
+      "requested_resolution_m": 0.5,
       "nodata": -9999.0,
+      "nodata_rule": {
+        "value": -9999.0,
+        "mask_below": -1000.0,
+        "valid_min_m": -10.0,
+        "dilate_px": 1,
+        "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
+        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée"
+      },
       "byte_order": "little",
-      "max_pixels_per_request": 25100100,
-      "recommended_max_side_px": 2048,
-      "keywords": [
-        "LIDAR-HD",
-        "MNS",
-        "LAMB93"
-      ],
-      "notes": "Sursol (bâti + végétation). Pas de repli : avertir."
+      "grid_alignment": {
+        "rule": "centres de pixel sur les multiples de res",
+        "bbox_x": "minx = round(x/res)*res - res/2 ; maxx = minx + w*res",
+        "bbox_y": "maxy = round(y/res)*res + res/2 ; miny = maxy - h*res",
+        "shift_vs_nominal": "-res/2 en X, +res/2 en Y",
+        "python": "scripts/scout_sources.py::aligned_grid",
+        "verified": {
+          "tile_bbox": [
+            548999.75,
+            6237000.25,
+            549999.75,
+            6238000.25
+          ],
+          "tile_px": [
+            2000,
+            2000
+          ],
+          "tile_filename": "LHD_FXX_0549_6238_MNS_O_0M50_LAMB93_IGN69.tif",
+          "native_res_from_filename_m": 0.5,
+          "aligned_bbox": [
+            549099.75,
+            6237700.25,
+            549299.75,
+            6237900.25
+          ],
+          "max_abs_diff_aligned_vs_tile": 0.0,
+          "max_abs_diff_unaligned_vs_tile": 0.0
+        }
+      },
+      "notes": "Sursol (bâti + végétation) ; pas de repli. BIL sans géoréférencement : transform = rasterio.transform.from_bounds(*bbox, w, h). GeoTIFF serveur : WKT GEOGCS['unknown'], to_epsg()=None -> forcer crs_override."
     },
     "dtm_fallback": {
       "service": "WMS-R 1.3.0",
       "url": "https://data.geopf.fr/wms-r/wms",
       "crs": "EPSG:2154",
+      "crs_override": "EPSG:2154",
+      "max_side_px": 5010,
+      "recommended_max_side_px": 2048,
       "license": "Licence Ouverte Etalab 2.0",
+      "license_url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
       "attribution": "© IGN – Licence Ouverte Etalab 2.0",
       "discovered": "2026-12-04",
+      "keywords": [
+        "ELEVATION",
+        "ELEVATIONGRIDCOVERAGE",
+        "HIGHRES"
+      ],
+      "exclude": [
+        "MNS",
+        "SHADOW",
+        "QUALITY",
+        "SLOPES",
+        "THRESHOLD",
+        "IGNF_"
+      ],
+      "selection_criterion": "MNT RGE ALTI générique (ni MNS ni dérivé) ; nom le plus court",
+      "candidates": [
+        "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES"
+      ],
       "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
       "format": "image/x-bil;bits=32",
       "alt_format": "image/geotiff",
       "native_resolution_m": 1.0,
+      "requested_resolution_m": 1.0,
       "nodata": -99999.0,
-      "byte_order": "little",
-      "max_pixels_per_request": 25100100,
-      "recommended_max_side_px": 2048,
-      "keywords": [
-        "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES"
-      ],
-      "notes": "RGE ALTI mosaïque (1 m où disponible, sinon 5 m) ; nodata GeoTIFF=-99999."
-    },
-    "ortho": {
-      "service": "WMS-R 1.3.0",
-      "url": "https://data.geopf.fr/wms-r/wms",
-      "crs": "EPSG:2154",
-      "license": "Licence Ouverte Etalab 2.0",
-      "attribution": "© IGN – Licence Ouverte Etalab 2.0",
-      "discovered": "2026-12-04",
-      "layer": "ORTHOIMAGERY.ORTHOPHOTOS",
-      "format": "image/jpeg",
-      "alt_format": "image/png",
-      "native_resolution_m": 0.2,
-      "nodata": null,
-      "byte_order": null,
-      "max_pixels_per_request": 25100100,
-      "recommended_max_side_px": 2048,
-      "keywords": [
-        "ORTHOIMAGERY.ORTHOPHOTOS"
-      ],
-      "wmts": {
-        "url": "https://data.geopf.fr/wmts",
-        "layer": "ORTHOIMAGERY.ORTHOPHOTOS",
-        "tilematrixset": "PM_0_19",
-        "format": "image/jpeg"
+      "nodata_rule": {
+        "value": -99999.0,
+        "mask_below": -1000.0,
+        "valid_min_m": -10.0,
+        "dilate_px": 1,
+        "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
+        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée",
+        "sea_values": [
+          0.0,
+          -99999.0
+        ]
       },
-      "notes": "Photographies aériennes RVB 20 cm (mosaïque BD ORTHO/Ortho HR). HR.ORTHOIMAGERY.ORTHOPHOTOS renvoie la même image (alias). PNG sans perte ~15x plus lourd."
-    },
-    "ortho_fallback": {
-      "service": "WMS-R 1.3.0",
-      "url": "https://data.geopf.fr/wms-r/wms",
-      "crs": "EPSG:2154",
-      "license": "Licence Ouverte Etalab 2.0",
-      "attribution": "© IGN – Licence Ouverte Etalab 2.0",
-      "discovered": "2026-12-04",
-      "layer": "ORTHOIMAGERY.ORTHOPHOTOS.ORTHO-EXPRESS.2025",
-      "format": "image/jpeg",
-      "native_resolution_m": 0.2,
-      "nodata": null,
-      "byte_order": null,
-      "max_pixels_per_request": 25100100,
-      "recommended_max_side_px": 2048,
-      "keywords": [
-        "ORTHOIMAGERY.ORTHOPHOTOS.ORTHO-EXPRESS"
+      "byte_order": "little",
+      "grid_alignment": {
+        "rule": "centres de pixel sur les multiples de res",
+        "bbox_x": "minx = round(x/res)*res - res/2 ; maxx = minx + w*res",
+        "bbox_y": "maxy = round(y/res)*res + res/2 ; miny = maxy - h*res",
+        "shift_vs_nominal": "-res/2 en X, +res/2 en Y",
+        "python": "scripts/scout_sources.py::aligned_grid",
+        "verified": "non concluant : voir findings.altimetry.alignment.*_sharpness_probe"
+      },
+      "native_resolution_how": "WFS ELEVATIONGRIDCOVERAGE.HIGHRES.QUALITY:source_fra (champ resolution) sur la bbox",
+      "source_resolution_test_zone": [
+        {
+          "resolution": "1 m",
+          "origine": "Corrélation d’images d’hiver",
+          "precision": "Emq < 70 cm"
+        },
+        {
+          "resolution": "1 m",
+          "origine": "Laser topo et laser topo/bathy",
+          "precision": "Emq < 30 cm"
+        }
       ],
-      "notes": "Ortho-Express RVB (millésime dans le nom de couche ; couche IGNF_ORTHOPHOTOS-MIXTE… limitée à 04/05, ignorée)."
+      "notes": "RGE ALTI mosaïque : 1 m (LiDAR/corrélation) ou 5 m selon la zone. Mer : 0.0 OU -99999 (les deux existent). BIL sans géoréférencement : transform = rasterio.transform.from_bounds(*bbox, w, h). GeoTIFF serveur : WKT GEOGCS['unknown'], to_epsg()=None -> forcer crs_override."
     },
     "far_dem": {
       "service": "WMS-R 1.3.0",
       "url": "https://data.geopf.fr/wms-r/wms",
       "crs": "EPSG:2154",
+      "crs_override": "EPSG:2154",
+      "max_side_px": 5010,
+      "recommended_max_side_px": 2048,
       "license": "Licence Ouverte Etalab 2.0",
+      "license_url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
       "attribution": "© IGN – Licence Ouverte Etalab 2.0",
       "discovered": "2026-12-04",
-      "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
-      "format": "image/x-bil;bits=32",
-      "native_resolution_m": 25.0,
-      "nodata": -99999.0,
-      "byte_order": "little",
-      "max_pixels_per_request": 25100100,
-      "recommended_max_side_px": 2048,
       "keywords": [
+        "ELEVATION",
+        "ELEVATIONGRIDCOVERAGE",
+        "HIGHRES"
+      ],
+      "exclude": [
+        "MNS",
+        "SHADOW",
+        "QUALITY",
+        "SLOPES",
+        "THRESHOLD",
+        "IGNF_"
+      ],
+      "selection_criterion": "MNT RGE ALTI générique (ni MNS ni dérivé) ; nom le plus court",
+      "candidates": [
         "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES"
       ],
+      "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+      "format": "image/x-bil;bits=32",
+      "native_resolution_m": [
+        1.0,
+        5.0
+      ],
+      "requested_resolution_m": 25.0,
+      "nodata": -99999.0,
+      "nodata_rule": {
+        "value": -99999.0,
+        "mask_below": -1000.0,
+        "valid_min_m": -10.0,
+        "dilate_px": 1,
+        "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
+        "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la grille native alignée où aucune valeur intermédiaire n'a été observée",
+        "sea_values": [
+          0.0,
+          -99999.0
+        ]
+      },
+      "byte_order": "little",
       "test": {
         "bbox": [
           525114.3,
@@ -221,39 +381,197 @@
           575114.3,
           6262783.3
         ],
-        "px_m": 25.0,
+        "requested_px_m": 25.0,
         "byte_order": "little",
         "nodata_fraction": 0.0,
         "min": 155.51,
         "max": 1112.79,
-        "mean": 320.6
+        "mean": 320.6,
+        "source_resolutions": [
+          {
+            "resolution": "25 m",
+            "origine": "BD ALTI®",
+            "precision": "2 m < Emq < 8 m"
+          },
+          {
+            "resolution": "1 m",
+            "origine": "Corrélation d’images d’hiver",
+            "precision": "Emq < 70 cm"
+          },
+          {
+            "resolution": "1 m",
+            "origine": "Laser topo et laser topo/bathy",
+            "precision": "Emq < 30 cm"
+          },
+          {
+            "resolution": "5 m",
+            "origine": "Radar",
+            "precision": "1 m < Emq < 7 m"
+          }
+        ]
       },
-      "notes": "Même couche que dtm_fallback ; 2000x2000 sur 50 km (25 m/px) OK. Altitudes NGF-IGN69 ; mer = valeur 0 ou nodata selon zone."
+      "notes": "Même couche que dtm_fallback. En requête grossière (25 m) le WMS interpole à travers le nodata côtier : appliquer nodata_rule (non exacte). BIL sans géoréférencement : transform = rasterio.transform.from_bounds(*bbox, w, h). GeoTIFF serveur : WKT GEOGCS['unknown'], to_epsg()=None -> forcer crs_override."
+    },
+    "ortho": {
+      "service": "WMS-R 1.3.0",
+      "url": "https://data.geopf.fr/wms-r/wms",
+      "crs": "EPSG:2154",
+      "crs_override": null,
+      "max_side_px": 5010,
+      "recommended_max_side_px": 2048,
+      "license": "Licence Ouverte Etalab 2.0",
+      "license_url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "attribution": "© IGN – Licence Ouverte Etalab 2.0",
+      "discovered": "2026-12-04",
+      "keywords": [
+        "ORTHOIMAGERY",
+        "ORTHOPHOTOS"
+      ],
+      "exclude": [
+        "IRC",
+        "EXPRESS",
+        "BDORTHO",
+        "ASP",
+        "URGENCE",
+        "OMBRES",
+        "EDUGEO",
+        "HR.",
+        "THR."
+      ],
+      "selection_criterion": "mosaïque courante sans millésime ni suffixe ; nom le plus court",
+      "candidates": [
+        "ORTHOIMAGERY.ORTHOPHOTOS",
+        "ORTHOIMAGERY.ORTHOPHOTOS2001",
+        "ORTHOIMAGERY.ORTHOPHOTOS2002",
+        "ORTHOIMAGERY.ORTHOPHOTOS2003",
+        "ORTHOIMAGERY.ORTHOPHOTOS2004",
+        "ORTHOIMAGERY.ORTHOPHOTOS2005",
+        "ORTHOIMAGERY.ORTHOPHOTOS2006",
+        "ORTHOIMAGERY.ORTHOPHOTOS2007",
+        "ORTHOIMAGERY.ORTHOPHOTOS2008",
+        "ORTHOIMAGERY.ORTHOPHOTOS2009",
+        "ORTHOIMAGERY.ORTHOPHOTOS2010",
+        "ORTHOIMAGERY.ORTHOPHOTOS2011"
+      ],
+      "layer": "ORTHOIMAGERY.ORTHOPHOTOS",
+      "format": "image/jpeg",
+      "alt_format": "image/png",
+      "native_resolution_m": 0.2,
+      "native_resolution_source": "titre WMS « Photographies aériennes » + constat visuel",
+      "requested_resolution_m": 0.2,
+      "nodata": null,
+      "byte_order": null,
+      "wmts": {
+        "url": "https://data.geopf.fr/wmts",
+        "layer": "ORTHOIMAGERY.ORTHOPHOTOS",
+        "formats": [
+          "image/jpeg"
+        ],
+        "styles": [
+          "normal"
+        ],
+        "tilematrixsets": [
+          "PM_0_19"
+        ],
+        "tms_info": {
+          "PM_0_19": {
+            "max_zoom": 19,
+            "m_per_px_equator_max_zoom": 0.2986,
+            "crs": "EPSG:3857"
+          }
+        }
+      },
+      "alias_identical": {
+        "HR.ORTHOIMAGERY.ORTHOPHOTOS": true,
+        "THR.ORTHOIMAGERY.ORTHOPHOTOS": false
+      },
+      "png_over_jpeg_size_ratio": 14.5,
+      "notes": "JPEG sans géoréférencement : le WMS renvoie exactement la bbox demandée."
+    },
+    "ortho_fallback": {
+      "service": "WMS-R 1.3.0",
+      "url": "https://data.geopf.fr/wms-r/wms",
+      "crs": "EPSG:2154",
+      "crs_override": null,
+      "max_side_px": 5010,
+      "recommended_max_side_px": 2048,
+      "license": "Licence Ouverte Etalab 2.0",
+      "license_url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      "attribution": "© IGN – Licence Ouverte Etalab 2.0",
+      "discovered": "2026-12-04",
+      "keywords": [
+        "ORTHOIMAGERY",
+        "EXPRESS"
+      ],
+      "exclude": [
+        "IRC",
+        "ASP",
+        "MIXTE",
+        "URGENCE"
+      ],
+      "selection_criterion": "millésime le plus récent dont la couverture de la bbox test est > 90 % non vide",
+      "candidates": [
+        "ORTHOIMAGERY.ORTHOPHOTOS.RVB-EXPRESS.2026",
+        "ORTHOIMAGERY.ORTHOPHOTOS.ORTHO-EXPRESS.2025",
+        "ORTHOIMAGERY.ORTHOPHOTOS.ORTHO-EXPRESS.2024",
+        "ORTHOIMAGERY.ORTHOPHOTOS.ORTHO-EXPRESS.2023"
+      ],
+      "layer": "ORTHOIMAGERY.ORTHOPHOTOS.ORTHO-EXPRESS.2025",
+      "format": "image/jpeg",
+      "native_resolution_m": 0.2,
+      "requested_resolution_m": 0.2,
+      "nodata": null,
+      "byte_order": null,
+      "coverage_check": [
+        {
+          "layer": "ORTHOIMAGERY.ORTHOPHOTOS.RVB-EXPRESS.2026",
+          "non_blank_fraction": 0.0,
+          "bytes": 4723
+        },
+        {
+          "layer": "ORTHOIMAGERY.ORTHOPHOTOS.ORTHO-EXPRESS.2025",
+          "non_blank_fraction": 1.0,
+          "bytes": 42832
+        }
+      ],
+      "notes": "Express : couverture variable selon millésime ; contrôle de non-vide mesuré sur la bbox test."
     },
     "far_dem_fallback": {
       "service": "S3 COG (HTTP range / GDAL /vsicurl/)",
       "url": "https://copernicus-dem-30m.s3.amazonaws.com",
-      "layer": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{N|S}{lat:02d}_00_{E|W}{lon:03d}_00_DEM/Copernicus_DSM_COG_10_{N|S}{lat:02d}_00_{E|W}{lon:03d}_00_DEM.tif",
+      "layer": "Copernicus_DSM_COG_10_{NS}{LL}_00_{EW}{LLL}_00_DEM/same.tif",
+      "tile_naming": {
+        "lat_deg": "floor(lat) signé",
+        "lon_deg": "floor(lon) signé",
+        "NS": "N si lat_deg>=0 sinon S",
+        "EW": "E si lon_deg>=0 sinon W",
+        "LL": "abs(lat_deg) sur 2 chiffres",
+        "LLL": "abs(lon_deg) sur 3 chiffres",
+        "example_west": "lon -1.5 -> W002, lat 43.3 -> N43"
+      },
       "format": "GeoTIFF COG float32",
       "crs": "EPSG:4326",
-      "native_resolution_m": 30.0,
+      "native_resolution_m": 30.9,
+      "requested_resolution_m": null,
       "nodata": null,
-      "byte_order": "native (GeoTIFF)",
-      "max_pixels_per_request": null,
+      "byte_order": "native GeoTIFF (lu par GDAL)",
+      "pixel_registration": "AREA_OR_POINT=Point : valeur au noeud ; décalage d'un demi-pixel à corriger si Point",
+      "max_side_px": null,
+      "license": "Copernicus DEM (gratuite, attribution)",
+      "license_url": "https://spacedata.copernicus.eu/en/web/guest/collections/copernicus-digital-elevation-model/#Licencing",
+      "attribution": "Copernicus DEM © DLR e.V. 2010-2014 et © Airbus Defence and Space GmbH 2014-2018, fourni sous licence de l'UE",
       "keywords": [
         "copernicus",
         "GLO-30"
       ],
-      "license": "Copernicus DEM licence (gratuite, attribution)",
-      "attribution": "Copernicus DEM © DLR e.V. 2010-2014 et © Airbus Defence and Space GmbH 2014-2018, fourni sous licence de l'UE",
       "discovered": "2026-12-04",
       "test": {
-        "url_pattern": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{N|S}{lat:02d}_00_{E|W}{lon:03d}_00_DEM/Copernicus_DSM_COG_10_{N|S}{lat:02d}_00_{E|W}{lon:03d}_00_DEM.tif",
         "url_test": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N43_00_E001_00_DEM/Copernicus_DSM_COG_10_N43_00_E001_00_DEM.tif",
         "crs": "EPSG:4326",
         "dtype": "float32",
         "nodata": null,
         "res_deg": 0.0002777777777777778,
+        "res_m_lat": 30.9,
         "tile_shape": [
           3600,
           3600
@@ -263,29 +581,40 @@
           4,
           8
         ],
+        "area_or_point": "Point",
         "partial_read_shape": [
           72,
           72
         ],
-        "partial_read_min_max": [
-          212.5,
-          349.3
+        "west_tile_test": {
+          "lon_lat": [
+            -1.5,
+            43.3
+          ],
+          "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N43_00_W002_00_DEM/Copernicus_DSM_COG_10_N43_00_W002_00_DEM.tif",
+          "http_status": 200
+        },
+        "min_max_200px": [
+          95.5,
+          218.2
         ]
       },
-      "notes": "DSM (surface, pas sol nu), altitudes EGM2008 (≈ NGF + 0-1 m en France ; à documenter), dalles 1°x1° nommées par coin SW. Lecture partielle sans compte OK."
+      "notes": "DSM (surface) en altitude EGM2008 (écart à NGF-IGN69 ≲ 1 m) ; pas de dalle en mer (404) ; lecture partielle sans compte OK."
     },
     "panoramax": {
       "service": "STAC API",
       "url": "https://api.panoramax.xyz/api",
       "url_alt": "https://panoramax.ign.fr/api",
-      "layer": "search (collection globale)",
+      "layer": "search",
       "format": "image/jpeg (assets hd/sd/thumb)",
       "crs": "EPSG:4326",
       "native_resolution_m": null,
+      "requested_resolution_m": null,
       "nodata": null,
       "byte_order": null,
-      "max_pixels_per_request": null,
-      "license": "CC-BY-SA 4.0",
+      "max_side_px": null,
+      "license": "CC-BY-SA-4.0",
+      "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
       "attribution": "Panoramax – CC-BY-SA 4.0",
       "keywords": [
         "panoramax",
@@ -297,128 +626,185 @@
           {
             "host": "https://api.panoramax.xyz/api",
             "half_side_km": 0.2,
-            "n": 0
+            "n_items": 0,
+            "n_360": 0
           },
           {
             "host": "https://api.panoramax.xyz/api",
             "half_side_km": 1,
-            "n": 0
+            "n_items": 0,
+            "n_360": 0
           },
           {
             "host": "https://api.panoramax.xyz/api",
             "half_side_km": 2,
-            "n": 0
+            "n_items": 0,
+            "n_360": 0
           },
           {
             "host": "https://api.panoramax.xyz/api",
             "half_side_km": 6,
-            "n": 95
+            "n_items": 95,
+            "n_360": 89
           },
           {
             "host": "https://panoramax.ign.fr/api",
             "half_side_km": 0.2,
-            "n": 0
+            "n_items": 0,
+            "n_360": 0
           },
           {
             "host": "https://panoramax.ign.fr/api",
             "half_side_km": 1,
-            "n": 0
+            "n_items": 0,
+            "n_360": 0
           },
           {
             "host": "https://panoramax.ign.fr/api",
             "half_side_km": 2,
-            "n": 0
+            "n_items": 0,
+            "n_360": 0
           },
           {
             "host": "https://panoramax.ign.fr/api",
             "half_side_km": 6,
-            "n": 0
+            "n_items": 0,
+            "n_360": 0
           }
         ],
         "nearest_360": {
           "id": "300b0449-680b-4685-8cf1-efb47f9e7ef5",
+          "api": "https://api.panoramax.xyz/api",
           "dist_m": 5251,
-          "is_360": true,
+          "datetime": "2025-05-25T12:29:48+00:00",
+          "license": "CC-BY-SA-4.0",
+          "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+          "producer": "overflorian",
           "azimuth": 59,
           "size": [
             5760,
             2880
           ],
-          "datetime": "2025-05-25T12:29:48+00:00",
-          "license": "CC-BY-SA-4.0",
-          "asset_hosts": [
-            "panoramax.openstreetmap.fr"
-          ],
           "assets": {
             "hd": "https://panoramax.openstreetmap.fr/images/30/0b/04/49/680b-4685-8cf1-efb47f9e7ef5.jpg",
             "sd": "https://panoramax.openstreetmap.fr/derivates/30/0b/04/49/680b-4685-8cf1-efb47f9e7ef5/sd.jpg",
             "thumb": "https://panoramax.openstreetmap.fr/derivates/30/0b/04/49/680b-4685-8cf1-efb47f9e7ef5/thumb.jpg"
-          }
+          },
+          "asset_hosts": [
+            "panoramax.openstreetmap.fr"
+          ],
+          "sd_downloaded_bytes": 328335,
+          "sd_image_size": [
+            2048,
+            1024
+          ]
         }
       },
-      "notes": "GET /search?bbox=...&limit=. Facultatif. Les assets pointent vers l'instance hébergeante (ex. panoramax.openstreetmap.fr) : hôte HORS liste autorisée."
+      "notes": "GET /search?bbox=&limit= ; assets hébergés par l'instance d'origine (panoramax.openstreetmap.fr). Optionnel."
     },
     "basemap": {
       "service": "WMTS 1.0.0",
       "url": "https://data.geopf.fr/wmts",
       "layer": "GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2",
+      "keywords": [
+        "PLANIGN"
+      ],
+      "exclude": [
+        "L93",
+        "LIDAR",
+        "IGNF_"
+      ],
+      "selection_criterion": "version V<n> la plus élevée",
+      "candidates": [
+        "GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2"
+      ],
       "format": "image/png",
       "style": "normal",
       "tilematrixset": "PM",
+      "tilematrixsets_available": [
+        "PM_0_19"
+      ],
       "crs": "EPSG:3857",
       "native_resolution_m": null,
+      "requested_resolution_m": null,
       "nodata": null,
       "byte_order": null,
-      "max_pixels_per_request": 65536,
+      "max_side_px": 256,
       "license": "Licence Ouverte Etalab 2.0",
+      "license_url": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
       "attribution": "© IGN – Licence Ouverte Etalab 2.0",
-      "keywords": [
-        "PLANIGNV2"
-      ],
       "discovered": "2026-12-04",
       "alt": {
         "service": "XYZ",
         "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
         "attribution": "© contributeurs OpenStreetMap",
+        "license_url": "https://www.openstreetmap.org/copyright",
         "notes": "User-Agent explicite obligatoire, usage léger."
-      },
-      "notes": "Plan IGN v2 ; repli OSM."
+      }
+    }
+  },
+  "discarded_options": {
+    "IGNF_LIDAR-HD_MNT_ELEVATION.MIXED.WGS84G": {
+      "reason": "MNT mixte LiDAR HD + autres sources : masque les trous de couverture",
+      "measured_on_fallback_zone": {
+        "unique_head": [
+          14.363332748413086,
+          14.37330436706543,
+          14.435491561889648
+        ],
+        "min": 14.363332748413086,
+        "max": 21.674606323242188
+      }
     }
   },
   "findings": {
-    "altimetry_checks": {
+    "altimetry": {
       "dtm_near": {
-        "bil_byte_order": "little",
         "bil_equals_geotiff": true,
+        "dtype": "float32",
+        "nodata": -9999.0,
+        "res": [
+          0.5,
+          0.5
+        ],
+        "epsg": null,
+        "crs_wkt": "PROJCS[\"EPSG:2154\",GEOGCS[\"unknown\",DATUM[\"unnamed\",SPHEROID[\"unretrievable - using WGS84\",6378137,298.257223563]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]]],PROJECTION[\"Lambert_Conformal_Conic_2SP\"],PARAMETER[\"latitude_of_origin\",46.5],PARAMETER[\"central_meridian\",3],PARAMETER[\"standard_parallel_1\",49],PARAMETER[\"standard_parallel_2\",44],PARAMETER[\"false_easting\",700000],PARAMETER[\"false_northing\",6600000],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH]]",
+        "bil_byte_order": "little",
         "size_px": [
           400,
           400
         ],
-        "geotiff_dtype": "float32",
-        "geotiff_nodata": -9999.0,
-        "geotiff_crs": "PROJCS[\"EPSG:2154\",GEOGCS[\"unknown\",DATU",
-        "geotiff_res": [
-          0.5,
-          0.5
+        "aligned_bbox": [
+          549999.75,
+          6237700.25,
+          550199.75,
+          6237900.25
         ],
         "nodata_fraction": 0.0,
-        "min": 302.76,
-        "max": 313.27,
-        "mean": 309.6
+        "min": 302.78,
+        "max": 313.31,
+        "mean": 309.61
       },
       "dsm_near": {
-        "bil_byte_order": "little",
         "bil_equals_geotiff": true,
+        "dtype": "float32",
+        "nodata": -9999.0,
+        "res": [
+          0.5,
+          0.5
+        ],
+        "epsg": null,
+        "crs_wkt": "PROJCS[\"EPSG:2154\",GEOGCS[\"unknown\",DATUM[\"unnamed\",SPHEROID[\"unretrievable - using WGS84\",6378137,298.257223563]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]]],PROJECTION[\"Lambert_Conformal_Conic_2SP\"],PARAMETER[\"latitude_of_origin\",46.5],PARAMETER[\"central_meridian\",3],PARAMETER[\"standard_parallel_1\",49],PARAMETER[\"standard_parallel_2\",44],PARAMETER[\"false_easting\",700000],PARAMETER[\"false_northing\",6600000],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH]]",
+        "bil_byte_order": "little",
         "size_px": [
           400,
           400
         ],
-        "geotiff_dtype": "float32",
-        "geotiff_nodata": -9999.0,
-        "geotiff_crs": "PROJCS[\"EPSG:2154\",GEOGCS[\"unknown\",DATU",
-        "geotiff_res": [
-          0.5,
-          0.5
+        "aligned_bbox": [
+          549999.75,
+          6237700.25,
+          550199.75,
+          6237900.25
         ],
         "nodata_fraction": 0.0,
         "min": 303.4,
@@ -426,48 +812,229 @@
         "mean": 310.6
       },
       "dtm_fallback": {
-        "bil_byte_order": "little",
         "bil_equals_geotiff": true,
+        "dtype": "float32",
+        "nodata": -99999.0,
+        "res": [
+          1.0,
+          1.0
+        ],
+        "epsg": null,
+        "crs_wkt": "PROJCS[\"EPSG:2154\",GEOGCS[\"unknown\",DATUM[\"unnamed\",SPHEROID[\"unretrievable - using WGS84\",6378137,298.257223563]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]]],PROJECTION[\"Lambert_Conformal_Conic_2SP\"],PARAMETER[\"latitude_of_origin\",46.5],PARAMETER[\"central_meridian\",3],PARAMETER[\"standard_parallel_1\",49],PARAMETER[\"standard_parallel_2\",44],PARAMETER[\"false_easting\",700000],PARAMETER[\"false_northing\",6600000],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH]]",
+        "bil_byte_order": "little",
         "size_px": [
           200,
           200
         ],
-        "geotiff_dtype": "float32",
-        "geotiff_nodata": -99999.0,
-        "geotiff_crs": "PROJCS[\"EPSG:2154\",GEOGCS[\"unknown\",DATU",
-        "geotiff_res": [
-          1.0,
-          1.0
+        "aligned_bbox": [
+          549999.5,
+          6237700.5,
+          550199.5,
+          6237900.5
         ],
         "nodata_fraction": 0.0,
         "min": 302.64,
         "max": 312.46,
-        "mean": 309.39
+        "mean": 309.41
       },
       "lidar_vs_rgealti": {
         "n": 20,
-        "mean_diff_m": 0.268,
-        "rmse_m": 0.405,
-        "max_abs_m": 0.904
+        "mean_diff_m": 0.249,
+        "rmse_m": 0.401,
+        "max_abs_m": 0.894
       },
-      "rgealti_sea_probe": {
-        "unique": [
-          -99999.0
-        ]
-      }
+      "fallback_zone_dtm_lidar": {
+        "nodata_fraction": 1.0,
+        "min": null,
+        "max": null,
+        "mean": null
+      },
+      "fallback_zone_rgealti": {
+        "nodata_fraction": 0.0,
+        "min": 14.36,
+        "max": 21.67,
+        "mean": 20.7
+      },
+      "fallback_zone_resolution": [
+        {
+          "resolution": "1 m",
+          "origine": "Laser topo et laser topo/bathy",
+          "precision": "Emq < 30 cm"
+        }
+      ],
+      "test_zone_rgealti_resolution": [
+        {
+          "resolution": "1 m",
+          "origine": "Corrélation d’images d’hiver",
+          "precision": "Emq < 70 cm"
+        },
+        {
+          "resolution": "1 m",
+          "origine": "Laser topo et laser topo/bathy",
+          "precision": "Emq < 30 cm"
+        }
+      ],
+      "alignment": {
+        "dtm_near": {
+          "tile_bbox": [
+            548999.75,
+            6237000.25,
+            549999.75,
+            6238000.25
+          ],
+          "tile_px": [
+            2000,
+            2000
+          ],
+          "tile_filename": "LHD_FXX_0549_6238_MNT_O_0M50_LAMB93_IGN69.tif",
+          "native_res_from_filename_m": 0.5,
+          "aligned_bbox": [
+            549099.75,
+            6237700.25,
+            549299.75,
+            6237900.25
+          ],
+          "max_abs_diff_aligned_vs_tile": 0.0,
+          "max_abs_diff_unaligned_vs_tile": 1.351837158203125
+        },
+        "dsm_near": {
+          "tile_bbox": [
+            548999.75,
+            6237000.25,
+            549999.75,
+            6238000.25
+          ],
+          "tile_px": [
+            2000,
+            2000
+          ],
+          "tile_filename": "LHD_FXX_0549_6238_MNS_O_0M50_LAMB93_IGN69.tif",
+          "native_res_from_filename_m": 0.5,
+          "aligned_bbox": [
+            549099.75,
+            6237700.25,
+            549299.75,
+            6237900.25
+          ],
+          "max_abs_diff_aligned_vs_tile": 0.0,
+          "max_abs_diff_unaligned_vs_tile": 0.0
+        },
+        "dtm_near_sharpness_probe": {
+          "offset_0.0_0.0": 0.07314,
+          "offset_0.0_0.5": 0.05678,
+          "offset_0.5_0.0": 0.05512,
+          "offset_0.5_0.5": 0.04354
+        },
+        "dsm_near_sharpness_probe": {
+          "offset_0.0_0.0": 0.13192,
+          "offset_0.0_0.5": 0.13186,
+          "offset_0.5_0.0": 0.13192,
+          "offset_0.5_0.5": 0.13186
+        },
+        "dtm_fallback_sharpness_probe": {
+          "offset_0.0_0.0": 0.1412,
+          "offset_0.0_0.5": 0.14083,
+          "offset_0.5_0.0": 0.14124,
+          "offset_0.5_0.5": 0.14088
+        }
+      },
+      "nodata_probe": {
+        "dtm_near": {
+          "coarse": {
+            "px_m": 100.0,
+            "n_exact_nodata": 252430,
+            "n_interpolated_below_mask": 1758,
+            "n_interpolated_between_mask_and_valid_min": 453,
+            "n_between_valid_min_and_0_after_rule": 6138,
+            "n_masked_by_rule": 255833
+          },
+          "native_aligned": {
+            "px_m": 0.5,
+            "center_l93": [
+              674100,
+              7082450
+            ],
+            "n_exact_nodata": 40000,
+            "n_interpolated_below_mask": 0,
+            "n_interpolated_between_mask_and_valid_min": 0,
+            "n_between_valid_min_and_0_after_rule": 0,
+            "n_masked_by_rule": 40000
+          }
+        },
+        "dtm_fallback": {
+          "coarse": {
+            "px_m": 25.0,
+            "n_exact_nodata": 434404,
+            "n_interpolated_below_mask": 840,
+            "n_interpolated_between_mask_and_valid_min": 36,
+            "n_between_valid_min_and_0_after_rule": 11596,
+            "n_masked_by_rule": 437092
+          },
+          "native_aligned": {
+            "px_m": 1.0,
+            "center_l93": [
+              886975,
+              6240388
+            ],
+            "n_exact_nodata": 7507,
+            "n_interpolated_below_mask": 0,
+            "n_interpolated_between_mask_and_valid_min": 0,
+            "n_between_valid_min_and_0_after_rule": 0,
+            "n_masked_by_rule": 7615
+          }
+        }
+      },
+      "rgealti_sea_values_observed": [
+        -99999.0,
+        0.0
+      ]
     },
     "ortho": {
-      "ortho": {
-        "layer": "ORTHOIMAGERY.ORTHOPHOTOS",
-        "jpeg_bytes": 146191,
-        "magic_ok": true
+      "png_over_jpeg_size_ratio": 14.5,
+      "jpeg_bytes": 146191,
+      "alias_check": {
+        "HR.ORTHOIMAGERY.ORTHOPHOTOS": true,
+        "THR.ORTHOIMAGERY.ORTHOPHOTOS": false
       },
-      "ortho_fallback": {
-        "layer": "ORTHOIMAGERY.ORTHOPHOTOS.ORTHO-EXPRESS.2025",
-        "jpeg_bytes": 138126,
-        "magic_ok": true
+      "wmts": {
+        "formats": [
+          "image/jpeg"
+        ],
+        "styles": [
+          "normal"
+        ],
+        "tilematrixsets": [
+          "PM_0_19"
+        ]
       },
-      "wmts_formats": "ORTHOIMAGERY.ORTHOPHOTOS WMTS: image/jpeg, TileMatrixSet PM_0_19 (max ~0.3 m/px)"
+      "wmts_tms": {
+        "PM_0_19": {
+          "max_zoom": 19,
+          "m_per_px_equator_max_zoom": 0.2986,
+          "crs": "EPSG:3857"
+        }
+      },
+      "wms_layer_title": "Photographies aériennes",
+      "basemap": {
+        "formats": [
+          "image/png"
+        ],
+        "styles": [
+          "normal"
+        ],
+        "tilematrixsets": [
+          "PM_0_19"
+        ],
+        "tile_bytes": 8095
+      }
+    },
+    "wms_limits": {
+      "width_5010": "ok",
+      "width_5011": "erreur: :xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://www.opengis.net/ogc http://schemas.opengis.n"
+    },
+    "wms_declared_max": {
+      "MaxWidth": "5010",
+      "MaxHeight": "5010"
     }
   }
 }
