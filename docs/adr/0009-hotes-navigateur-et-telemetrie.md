@@ -5,8 +5,10 @@
 ## Contexte
 La règle « 100 % gratuit, hôtes autorisés uniquement » (CLAUDE.md, SPEC §7.5) vise les appels
 réseau du code Python. L'interface Streamlit ajoute deux sources d'appels côté navigateur :
-1. `folium` / `streamlit-folium` chargent Leaflet, Leaflet.Draw, jQuery et Bootstrap depuis des CDN
-   publics (`cdn.jsdelivr.net`, `cdnjs.cloudflare.com`, `code.jquery.com`).
+1. `folium` / `streamlit-folium` chargent Leaflet, Leaflet.Draw, Leaflet.awesome-markers,
+   Font Awesome, jQuery et Bootstrap depuis des CDN publics (`cdn.jsdelivr.net`,
+   `cdnjs.cloudflare.com`, `code.jquery.com`) ; d3 n'est chargé que pour une légende de couleurs
+   que l'application n'utilise pas.
 2. Streamlit envoie par défaut des statistiques d'usage à `data.streamlit.io`.
 
 ## Options
