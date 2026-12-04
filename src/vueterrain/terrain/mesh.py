@@ -14,11 +14,12 @@ Une triangulation de Delaunay est conforme par construction : aucun trou ni racc
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy import ndimage
 from scipy.spatial import Delaunay
 
 from vueterrain.domain import Bbox, LocalFrame, Raster
@@ -26,6 +27,7 @@ from vueterrain.domain import Bbox, LocalFrame, Raster
 SEED_STEP = 4  # pas (en nœuds) du maillage grossier initial
 BLOCK = 3  # un seul sommet ajouté par bloc de BLOCK×BLOCK nœuds et par itération
 MAX_ITER = 24
+MAX_REPAIR = 8  # passes de réparation autour des NaN
 
 
 @dataclass(slots=True)
@@ -57,19 +59,51 @@ class TerrainMesh:
 
 
 def _grid_faces(valid: NDArray[np.bool_]) -> NDArray[np.int32]:
-    """Triangulation régulière (2 triangles/cellule) ignorant les cellules avec un NaN."""
+    """Triangulation régulière (2 triangles/cellule) ; un triangle est gardé si ses 3 sommets
+    sont valides (une cellule à 1 NaN garde donc 1 triangle sur 2 au lieu de 0)."""
     rows, cols = valid.shape
     idx = np.arange(rows * cols, dtype=np.int64).reshape(rows, cols)
-    cell_ok = valid[:-1, :-1] & valid[:-1, 1:] & valid[1:, :-1] & valid[1:, 1:]
-    nw, ne, sw, se = (
-        idx[:-1, :-1][cell_ok],
-        idx[:-1, 1:][cell_ok],
-        idx[1:, :-1][cell_ok],
-        idx[1:, 1:][cell_ok],
-    )
+    nw, ne = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel()
+    sw, se = idx[1:, :-1].ravel(), idx[1:, 1:].ravel()
+    v = valid.ravel()
     # ligne 0 = nord : (nw, sw, se) et (nw, se, ne) sont anti-horaires vus du dessus
-    f = np.concatenate([np.column_stack([nw, sw, se]), np.column_stack([nw, se, ne])])
-    return f.astype(np.int32)
+    t1 = np.column_stack([nw, sw, se])[v[nw] & v[sw] & v[se]]
+    t2 = np.column_stack([nw, se, ne])[v[nw] & v[se] & v[ne]]
+    return np.concatenate([t1, t2]).astype(np.int32)
+
+
+def _rasterize(
+    rc: NDArray[np.int64], budget: int = 3_000_000
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]]:
+    """Localise les nœuds de la grille dans des triangles (coordonnées entières (ligne, col)).
+
+    `rc` : (N, 3, 2). Produit par paquets (indice de triangle, ligne, colonne, barycentriques
+    (n, 3)) pour tous les nœuds contenus (bords inclus) dans chaque triangle.
+    """
+    r_lo, c_lo = rc[:, :, 0].min(axis=1), rc[:, :, 1].min(axis=1)
+    ext = np.maximum(rc[:, :, 0].max(axis=1) - r_lo, rc[:, :, 1].max(axis=1) - c_lo) + 1
+    cls = np.ceil(np.log2(np.maximum(ext, 1))).astype(int)
+    for k in np.unique(cls):
+        idx = np.flatnonzero(cls == k)
+        b = 1 << int(k)
+        dr, dc = (a.ravel() for a in np.meshgrid(np.arange(b), np.arange(b), indexing="ij"))
+        per = max(1, budget // (b * b))
+        for s0 in range(0, len(idx), per):
+            ii = idx[s0 : s0 + per]
+            r = r_lo[ii, None] + dr[None, :]
+            c = c_lo[ii, None] + dc[None, :]
+            ay, ax = rc[ii, 0, 0, None], rc[ii, 0, 1, None]
+            by, bx = rc[ii, 1, 0, None], rc[ii, 1, 1, None]
+            cy, cx = rc[ii, 2, 0, None], rc[ii, 2, 1, None]
+            det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                l1 = ((by - cy) * (c - cx) + (cx - bx) * (r - cy)) / det
+                l2 = ((cy - ay) * (c - cx) + (ax - cx) * (r - cy)) / det
+            l3 = 1.0 - l1 - l2
+            eps = 1e-9
+            ok = (l1 >= -eps) & (l2 >= -eps) & (l3 >= -eps)
+            ti = np.broadcast_to(ii[:, None], r.shape)[ok]
+            yield ti, r[ok], c[ok], np.column_stack([l1[ok], l2[ok], l3[ok]])
 
 
 def _interp_error(
@@ -89,26 +123,6 @@ def _interp_error(
         zi = np.einsum("ni,ni->n", z_pts[tri.simplices[s[ok]]], bary)
         err[ok] = np.abs(zq[ok] - zi)
     return err
-
-
-def _triangle_valid(
-    pts_rc: NDArray[np.float64], simplices: NDArray[np.int32], cell_ok: NDArray[np.bool_]
-) -> NDArray[np.bool_]:
-    """Rejette les triangles qui recouvrent des cellules contenant un NaN."""
-    a, b, c = (pts_rc[simplices[:, i]] for i in range(3))
-    cen = (a + b + c) / 3.0
-    rows, cols = cell_ok.shape
-    keep = np.ones(len(simplices), bool)
-    for p in (cen, (cen + a) / 2, (cen + b) / 2, (cen + c) / 2):
-        r = np.clip(np.floor(p[:, 0]).astype(np.int64), 0, rows - 1)
-        k = np.clip(np.floor(p[:, 1]).astype(np.int64), 0, cols - 1)
-        keep &= cell_ok[r, k]
-    # un triangle élémentaire (arête <= racine de 2 cellules) aux sommets valides est toujours gardé
-    ext = np.maximum(
-        np.maximum(np.abs(a - b).max(axis=1), np.abs(b - c).max(axis=1)),
-        np.abs(c - a).max(axis=1),
-    )
-    return keep | (ext <= 1.0 + 1e-9)
 
 
 def build_terrain_mesh(
@@ -141,16 +155,20 @@ def build_terrain_mesh(
     t = raster.transform
     ex, ey = raster.cell_centers()
     extent = Bbox(float(ex[0, 0]), float(ey[-1, 0]), float(ex[0, -1]), float(ey[0, 0]), raster.crs)
-    n_valid_cells_full = int(
-        (valid[:-1, :-1] & valid[:-1, 1:] & valid[1:, :-1] & valid[1:, 1:]).sum()
-    )
+    full = _grid_faces(valid)
+    fixable = np.zeros(rows * cols, bool)
+    fixable[full.ravel()] = True  # nœuds couverts par au moins un triangle élémentaire valide
+    fixable = fixable.reshape(rows, cols)
 
-    # sélection des nœuds
     if not decimate:
         keep = valid
-        faces_full: NDArray[np.int32] | None = _grid_faces(valid)
+        faces: NDArray[np.int32] = full
+        flat_keep = np.flatnonzero(keep.ravel())
+        rr, cc = np.divmod(flat_keep, cols)
+        remap = np.full(rows * cols, -1, np.int64)
+        remap[flat_keep] = np.arange(len(flat_keep))
+        faces = remap[full].astype(np.int32)
     else:
-        faces_full = None
         keep = _select_nodes(
             z,
             valid,
@@ -162,23 +180,37 @@ def build_terrain_mesh(
             near_radius if transition is None else transition,
             t.res,
         )
-    # indices compacts
-    flat_keep = np.flatnonzero(keep.ravel())
-    remap = np.full(rows * cols, -1, np.int64)
-    remap[flat_keep] = np.arange(len(flat_keep))
-    rr, cc = np.divmod(flat_keep, cols)
-    if faces_full is None:
-        pts = np.column_stack([cc, -rr]).astype(np.float64)
-        tri = Delaunay(pts)
-        simp = tri.simplices.astype(np.int32)
-        cell_ok = valid[:-1, :-1] & valid[:-1, 1:] & valid[1:, :-1] & valid[1:, 1:]
-        if not cell_ok.all():
-            simp = simp[
-                _triangle_valid(np.column_stack([rr, cc]).astype(np.float64), simp, cell_ok)
-            ]
-        faces = simp
-    else:
-        faces = remap[faces_full].astype(np.int32)
+        nan_mask = ~valid
+        if nan_mask.any():  # les voisins valides d'un NaN sont des sommets
+            keep |= ndimage.binary_dilation(nan_mask, np.ones((3, 3), bool)) & valid
+        for _ in range(MAX_REPAIR):
+            flat_keep = np.flatnonzero(keep.ravel())
+            rr, cc = np.divmod(flat_keep, cols)
+            tri = Delaunay(np.column_stack([cc, -rr]).astype(np.float64))
+            faces = tri.simplices.astype(np.int32)
+            if not nan_mask.any():
+                break
+            rc = np.stack([rr[faces], cc[faces]], axis=-1)
+            bad = np.zeros(len(faces), bool)
+            covered = np.zeros((rows, cols), bool)
+            for ti, ri, ci, _w in _rasterize(rc):
+                nan_hit = nan_mask[ri, ci]
+                bad[ti[nan_hit]] = True
+            faces = faces[~bad]
+            rc = rc[~bad]
+            for _ti, ri, ci, _w in _rasterize(rc):
+                covered[ri, ci] = True
+            lost = valid & fixable & ~covered
+            if not lost.any():
+                break
+            keep |= ndimage.binary_dilation(lost, np.ones((3, 3), bool)) & valid
+        else:  # pragma: no cover - garde-fou : repli sur la grille complète
+            keep = valid
+            flat_keep = np.flatnonzero(keep.ravel())
+            rr, cc = np.divmod(flat_keep, cols)
+            remap = np.full(rows * cols, -1, np.int64)
+            remap[flat_keep] = np.arange(len(flat_keep))
+            faces = remap[full].astype(np.int32)
     # orientation anti-horaire vue du dessus (x = col, y = -row)
     p = np.column_stack([cc, -rr]).astype(np.float64)
     a, b, c = (p[faces[:, i]] for i in range(3))
@@ -199,7 +231,7 @@ def build_terrain_mesh(
     stats = {
         "n_vertices": float(len(vertices)),
         "n_faces": float(len(faces)),
-        "n_faces_full_resolution": float(2 * n_valid_cells_full),
+        "n_faces_full_resolution": float(len(full)),
         "resolution_m": float(t.res),
         "near_radius_m": float(near_radius) if viewpoints_xy else 0.0,
         "max_error_param_m": float(max_error) if decimate else 0.0,
@@ -274,38 +306,45 @@ def vertical_error(
     viewpoints_xy: Sequence[tuple[float, float]] = (),
     near_radius: float = 0.0,
 ) -> dict[str, float]:
-    """Erreur verticale du maillage vs raster aux centres de pixels valides (m).
+    """Erreur verticale EXACTE du maillage vs raster, à tous les nœuds valides (m).
 
-    Retourne max global et max dans la zone proche (si des points de vue sont donnés).
+    Chaque nœud de la grille est localisé dans les triangles du maillage lui-même (barycentriques
+    vectorisés sur la boîte englobante de chaque triangle). Retourne : max/rms, `checked_nodes`
+    (nœuds valides couverts), `valid_nodes`, `uncovered_valid_nodes`, `nan_nodes_covered` (nœuds
+    NaN recouverts par un triangle, doit valoir 0) et, si des points de vue sont donnés,
+    `max_error_near_m` dans le rayon `near_radius`.
     """
-    ex, ey = raster.cell_centers()
     z = raster.data.astype(np.float64)
-    ok = ~np.isnan(z)
+    rows, cols = z.shape
+    valid = ~np.isnan(z)
+    ex, ey = raster.cell_centers()
     v = mesh.vertices.astype(np.float64)
-    f = mesh.faces
-    wx = v[:, 0] + mesh.frame.origin_x
-    wy = v[:, 1] + mesh.frame.origin_y
-    pts = np.column_stack([wx, wy])
-    tri = Delaunay(pts)  # sert seulement à localiser ; on interpole dans les faces du maillage
-    q = np.column_stack([ex[ok], ey[ok]])
-    s = tri.find_simplex(q)
-    # Delaunay des sommets finaux = maillage, sauf triangles écartés : on vérifie l'appartenance
-    keyset = {tuple(sorted(t)) for t in f.tolist()}
-    simp = tri.simplices[np.maximum(s, 0)]
-    inmesh = np.array([tuple(sorted(t)) in keyset for t in simp.tolist()]) & (s >= 0)
-    tt = tri.transform[np.maximum(s, 0)]
-    b2 = np.einsum("nij,nj->ni", tt[:, :2, :], q - tt[:, 2, :])
-    bary = np.column_stack([b2, 1.0 - b2.sum(axis=1)])
-    zi = np.einsum("ni,ni->n", (v[:, 2] + mesh.frame.origin_z)[simp], bary)
-    err = np.abs(z[ok] - zi)[inmesh]
-    qq = q[inmesh]
+    col = np.rint((v[:, 0] + mesh.frame.origin_x - ex[0, 0]) / raster.res).astype(np.int64)
+    row = np.rint((ey[0, 0] - (v[:, 1] + mesh.frame.origin_y)) / raster.res).astype(np.int64)
+    vz = v[:, 2] + mesh.frame.origin_z
+    rc = np.stack([row[mesh.faces], col[mesh.faces]], axis=-1)
+    err = np.full((rows, cols), np.nan)
+    nan_cov = 0
+    for ti, r, c, w in _rasterize(rc):
+        zi = np.einsum("ni,ni->n", vz[mesh.faces[ti]], w)
+        ok = valid[r, c]
+        nan_cov += int((~ok).sum())
+        e = np.abs(z[r[ok], c[ok]] - zi[ok])
+        err[r[ok], c[ok]] = np.fmax(err[r[ok], c[ok]], e)
+    cov = ~np.isnan(err)
+    e_all = err[cov]
     out = {
-        "max_error_m": float(err.max()) if len(err) else 0.0,
-        "rms_error_m": float(np.sqrt((err**2).mean())) if len(err) else 0.0,
-        "checked_nodes": float(len(err)),
+        "max_error_m": float(e_all.max()) if e_all.size else 0.0,
+        "rms_error_m": float(np.sqrt((e_all**2).mean())) if e_all.size else 0.0,
+        "checked_nodes": float(cov.sum()),
+        "valid_nodes": float(valid.sum()),
+        "uncovered_valid_nodes": float((valid & ~cov).sum()),
+        "nan_nodes_covered": float(nan_cov),
     }
     if viewpoints_xy and near_radius > 0:
-        d = np.min([np.hypot(qq[:, 0] - x, qq[:, 1] - y) for x, y in viewpoints_xy], axis=0)
-        near = d <= near_radius
+        d = np.full(z.shape, np.inf)
+        for x, y in viewpoints_xy:
+            d = np.minimum(d, np.hypot(ex - x, ey - y))
+        near = cov & (d <= near_radius)
         out["max_error_near_m"] = float(err[near].max()) if near.any() else 0.0
     return out

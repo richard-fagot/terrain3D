@@ -45,6 +45,16 @@ détruirait la fidélité (±1,35 m mesuré sur le MNT si l'alignement est faux)
    une entrée invalide déjà en cache est ignorée et re-téléchargée.
 8. Journal : `AcquisitionResult.hosts_contacted` est le delta de l'appel ; les accès GDAL sont
    inscrits au journal (méthode « GDAL ») et comptés dans `request_count`.
+9. **Panoramax** : au plus `max_candidates` (5) téléchargements d'asset par API ; un refus (asset
+   hors liste blanche, redirection, image illisible) est mémorisé en cache par identifiant de
+   photo et compte dans la limite, donc un rejeu n'émet aucune requête ; erreur de transport =
+   arrêt immédiat (`NetworkUnavailableError`, plus de boucle sur les points de vue) ; les écarts
+   sont résumés en une ligne de `warnings`. Mesuré à Lille : 7 requêtes au 1er lancement, 0 ensuite.
+10. **Copernicus** : une dalle en échec (erreur GDAL) n'abandonne pas les autres ; le résultat
+    partiel n'est pas mis en cache et l'échec est noté dans la provenance.
+11. **Cascade par défaut** (ADR 0006) : `far_dem` 100 km (25 m ≤ 50 km, 50 m au-delà) + anneau
+    `mid_dems` de 2 km à 5 m. Le MNS de l'anneau est téléchargé à 1 m puis réduit par maximum de
+    blocs 5×5 (`get_mid_dem`) : le WMS à 5 m lisse la canopée de ≈ 36 %.
 
 ## Conséquences
 - Les consommateurs ne doivent pas supposer `raster.bbox == bbox.snap(res)` mais `⊇`.
