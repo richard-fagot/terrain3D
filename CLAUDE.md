@@ -8,7 +8,7 @@ Spécification complète : `docs/SPEC.md`. Plan et statut : `docs/PLAN.md`. Déc
 - Tests : `uv run pytest` (les tests réseau sont exclus ; `uv run pytest -m network` pour les lancer)
 - Lint : `uv run ruff check . && uv run ruff format --check .`
 - Types : `uv run mypy`
-- CLI : `uv run vueterrain --help` · UI : `uv run streamlit run src/vueterrain/app/main.py`
+- CLI : `uv run vueterrain --help` · UI : `uv run vueterrain ui` (force télémétrie off, ADR 0009)
 - Note : si `uv` avertit sur `UV_NATIVE_TLS`, faire `unset UV_NATIVE_TLS` (sans conséquence).
 
 ## Règles
@@ -42,4 +42,4 @@ Spécification complète : `docs/SPEC.md`. Plan et statut : `docs/PLAN.md`. Déc
 - Zone de secours (sans LiDAR HD, RGE ALTI seul) : `704200, 7059200, 704400, 7059400` (Lille), voir `data/sources.json`.
 
 ## État
-Voir `docs/PLAN.md`.
+Phases 0 à 7 terminées (revue finale validée). Voir `docs/PLAN.md` (journal, dette reportée).
