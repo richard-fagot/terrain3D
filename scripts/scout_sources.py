@@ -309,7 +309,19 @@ def apply_rule(a: np.ndarray, rule: dict[str, Any]) -> np.ndarray:
     return out
 
 
-def make_rule(value: float, sea: list[float] | None = None) -> dict[str, Any]:
+def far_native_resolutions(far: dict[str, Any]) -> list[float]:
+    """Résolutions sources RGE ALTI rencontrées sur l'emprise lointaine (WFS qualité)."""
+    found = {
+        float(m.group(1).replace(",", "."))
+        for q in (far.get("rgealti_50km") or {}).get("source_resolutions", [])
+        if (m := re.search(r"([\d.,]+)\s*m", str(q.get("resolution", ""))))
+    }
+    return sorted(found) or [1.0, 5.0, 25.0]
+
+
+def make_rule(
+    value: float, sea: list[float] | None = None, lidar_native: bool = False
+) -> dict[str, Any]:
     r: dict[str, Any] = {
         "value": value,
         "mask_below": MASK_BELOW,
@@ -320,11 +332,21 @@ def make_rule(value: float, sea: list[float] | None = None) -> dict[str, Any]:
         "valid_min_m et 0 (mesure: nodata_probe.coarse.n_between_valid_min_and_0_after_rule) ; "
         "masquer aussi < 0, erreur résiduelle possible sur les pixels de bord ; "
         "préférer la grille native",
-        "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de dilate_px (3x3), puis NaN",
+        "apply": "nan = (a < mask_below) | (a < valid_min_m), dilaté de ceil(résolution source / "
+        "résolution demandée) px (au moins dilate_px, 3x3), puis NaN",
         "reason": "le WMS interpole à travers le nodata (valeurs intermédiaires), sauf sur la "
         "grille native alignée du LiDAR HD (aucune valeur intermédiaire observée) ; RGE ALTI "
         "contient déjà de la contamination dans la source : voir ADR 0002 et acquisition/nodata.py",
     }
+    if lidar_native:
+        r["apply_native"] = (
+            "LiDAR HD sur sa grille native : nan = (a == value) | ~isfinite(a) | (a < mask_below), "
+            "sans seuil valid_min_m (fonds de carrière réels < -10 m) ni dilatation"
+        )
+        r["apply"] = (
+            "grille native : voir apply_native ; requête non native : nan = (a < mask_below) | "
+            "(a < valid_min_m), dilaté de ceil(résolution source / résolution demandée) px"
+        )
     if sea is not None:
         r["sea_values"] = sea
     return r
@@ -658,8 +680,8 @@ def main() -> int:
 
     log("== altimétrie")
     rules = {
-        "dtm_near": make_rule(-9999.0),
-        "dsm_near": make_rule(-9999.0),
+        "dtm_near": make_rule(-9999.0, lidar_native=True),
+        "dsm_near": make_rule(-9999.0, lidar_native=True),
         "dtm_fallback": make_rule(-99999.0, [0.0, -99999.0]),
     }
     layer = {k: ch[k]["layer"] for k in ch}
@@ -757,6 +779,7 @@ def main() -> int:
     bm = ch["basemap"]["layer"]
     bml = wm["layers"][bm]
     z = 17
+    bm_tms = bml["tilematrixsets"][0]  # lu des capacités (PM_0_19), jamais en dur
     tx, ty = tile_xy(*TEST_POINT_WGS84, z)
     r = get(
         WMTS,
@@ -766,7 +789,7 @@ def main() -> int:
         LAYER=bm,
         STYLE=bml["styles"][0],
         FORMAT="image/png",
-        TILEMATRIXSET="PM",
+        TILEMATRIXSET=bm_tms,
         TILEMATRIX=z,
         TILEROW=ty,
         TILECOL=tx,
@@ -775,7 +798,7 @@ def main() -> int:
     (sd / "basemap_planignv2_z17.png").write_bytes(r.content)
     manifest["basemap_planignv2_z17.png"] = {
         "layer": bm,
-        "tilematrixset": "PM",
+        "tilematrixset": bm_tms,
         "z": z,
         "x": tx,
         "y": ty,
@@ -1099,7 +1122,7 @@ def build(
                 **g("dtm_fallback"),
                 "layer": layer["dtm_fallback"],
                 "format": BIL,
-                "native_resolution_m": [1.0, 5.0],
+                "native_resolution_m": far_native_resolutions(far),
                 "requested_resolution_m": 25.0,
                 "nodata": -99999.0,
                 "nodata_rule": rules["dtm_fallback"],
@@ -1204,7 +1227,7 @@ def build(
                 **g("basemap"),
                 "format": "image/png",
                 "style": ores["basemap"]["styles"][0],
-                "tilematrixset": "PM",
+                "tilematrixset": ores["basemap"]["tilematrixsets"][0],
                 "tilematrixsets_available": ores["basemap"]["tilematrixsets"],
                 "crs": "EPSG:3857",
                 "native_resolution_m": None,

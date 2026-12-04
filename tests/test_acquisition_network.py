@@ -7,6 +7,7 @@ import json
 import time
 from pathlib import Path
 
+import httpx
 import numpy as np
 import pytest
 from PIL import Image
@@ -72,8 +73,12 @@ def test_test_zone_full_acquisition_then_cached(net):  # type: ignore[no-untyped
     assert s.far_dem is not None and s.far_dem.res == 25.0 and s.far_dem.nodata_fraction() == 0.0
     assert res.hosts_contacted <= ALLOWED_HOSTS
     n_req = client.request_count
+
     # 2e lancement, client neuf (nouveau processus simulé) : 0 requête réseau
-    client2 = HttpClient()
+    def refuse(req: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"requête réseau interdite au 2e lancement : {req.url}")
+
+    client2 = HttpClient(transport=httpx.MockTransport(refuse))
     t0 = time.perf_counter()
     res2 = acquire(
         TEST_BBOX,
@@ -171,3 +176,55 @@ def test_all_hosts_contacted_are_whitelisted(net):  # type: ignore[no-untyped-de
     assert client.hosts_contacted(), "les tests précédents doivent avoir contacté le réseau"
     assert client.hosts_contacted() <= ALLOWED_HOSTS
     assert all(r.host in ALLOWED_HOSTS for r in client.requests)
+
+
+def test_lidar_rgealti_boundary_has_no_wall(net):  # type: ignore[no-untyped-def]
+    """Bbox à cheval sur la limite de couverture LiDAR HD : biais corrigé, raccord fondu."""
+    from vueterrain.acquisition.grid import make_grid
+
+    client, cache = net
+    bbox = Bbox(725000, 7032800, 725200, 7033200)
+    p = GeoplateformeElevationProvider(client=client, cache=cache)
+    r = p.get_elevation(bbox, 0.5, SurfaceKind.DTM)
+    lidar, _ = p._lidar("dtm_near", make_grid(bbox, 0.5), None)
+    assert lidar is not None
+    holes = np.isnan(lidar)
+    assert 0.05 < holes.mean() < 0.95, "la bbox doit être à cheval sur la limite"
+    assert np.array_equal(r.data[~holes], lidar[~holes])  # LiDAR valide inchangé
+    assert not np.isnan(r.data).any()
+    jumps = []
+    for dr, dc in ((0, 1), (1, 0)):
+        h0 = holes[: holes.shape[0] - dr, : holes.shape[1] - dc]
+        h1 = holes[dr:, dc:]
+        d = np.abs(r.data[: r.data.shape[0] - dr, : r.data.shape[1] - dc] - r.data[dr:, dc:])
+        jumps.append(d[h0 != h1])
+    jump = float(np.concatenate(jumps).max())
+    notes = " ".join(n for pv in r.provenance for n in pv.notes)
+    assert "biais médian LiDAR−RGE" in notes and "écart-type" in notes and "fondu sur 10 m" in notes
+    print(f"\n[frontière] saut résiduel max {jump:.2f} m ; {notes[-170:]}")
+    assert jump < 0.3
+
+
+def test_lille_far_relief_copernicus_cached_offline(net):  # type: ignore[no-untyped-def]
+    """Paramètres par défaut sur Lille : Copernicus comble le relief lointain (hors France), puis
+    le rejeu hors ligne (transport refusant tout) redonne exactement la même scène."""
+    client, cache = net
+    t0 = time.perf_counter()
+    first = acquire(LILLE_BBOX, with_ortho=False, client=client, cache=cache)
+    t1 = time.perf_counter() - t0
+    far = first.scene.far_dem
+    assert far is not None
+    cop = [p for p in far.provenance if "Copernicus" in p.source]
+    print(f"\n[Lille far] {t1:.1f} s, Copernicus: {bool(cop)}, NaN={far.nodata_fraction():.2%}")
+
+    def refuse(req: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"requête réseau interdite : {req.url}")
+
+    offline = HttpClient(transport=httpx.MockTransport(refuse))
+    t0 = time.perf_counter()
+    second = acquire(LILLE_BBOX, with_ortho=False, client=offline, cache=cache)
+    t2 = time.perf_counter() - t0
+    assert offline.request_count == 0 and second.hosts_contacted == set()
+    assert np.array_equal(second.scene.far_dem.data, far.data, equal_nan=True)  # type: ignore[union-attr]
+    assert np.array_equal(second.scene.dtm.data, first.scene.dtm.data, equal_nan=True)
+    print(f"[Lille far] rejeu hors ligne {t2:.2f} s")

@@ -32,6 +32,20 @@ détruirait la fidélité (±1,35 m mesuré sur le MNT si l'alignement est faux)
 4. Cache disque `data/cache/` (`VUETERRAIN_CACHE`), clé sha256(service, couche, bbox de tuile, pas,
    format, taille), écriture atomique ; WFS en cache 7 jours, STAC 24 h.
 
+5. **Raccord LiDAR/RGE ALTI** (`acquisition/blend.py`) : biais médian LiDAR − RGE sur les pixels
+   LiDAR valides à ≤ 20 m de la limite des trous (≥ 30 px, sinon non corrigé), ajouté au RGE ;
+   le résidu local lissé (fenêtre 2 m) du pixel LiDAR le plus proche est propagé dans le trou avec
+   un poids `1 − d/10 m` (`distance_transform_edt`). Les pixels LiDAR valides ne changent jamais.
+   Biais, écart-type et fondu sont consignés dans `Provenance.notes`. Mesuré sur la bbox
+   725000,7032800,725200,7033200 : biais +0,80 m (σ 0,33 m), saut résiduel max 0,18 m.
+6. **Copernicus en cache** : le tableau reprojeté (clé : grille cible, dalles, résolution) et les
+   HEAD (404 compris) sont mis en cache ; un rejeu hors ligne ne fait ni requête ni accès GDAL.
+   Les erreurs GDAL (`RasterioError`/`OSError`) deviennent des `AcquisitionError` (timeout GDAL 30 s).
+7. **Validation avant cache** : BIL de la bonne taille, GeoTIFF/JPEG décodable, JSON valide ;
+   une entrée invalide déjà en cache est ignorée et re-téléchargée.
+8. Journal : `AcquisitionResult.hosts_contacted` est le delta de l'appel ; les accès GDAL sont
+   inscrits au journal (méthode « GDAL ») et comptés dans `request_count`.
+
 ## Conséquences
 - Les consommateurs ne doivent pas supposer `raster.bbox == bbox.snap(res)` mais `⊇`.
 - MNT et MNS d'une même requête partagent exactement la même grille (exigence `TerrainScene`).

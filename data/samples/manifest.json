@@ -152,7 +152,7 @@
   },
   "basemap_planignv2_z17.png": {
     "layer": "GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2",
-    "tilematrixset": "PM",
+    "tilematrixset": "PM_0_19",
     "z": 17,
     "x": 65956,
     "y": 48050

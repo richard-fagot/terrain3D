@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import math
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -20,6 +21,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from vueterrain.acquisition.cache import DiskCache
 from vueterrain.acquisition.grid import Grid
 from vueterrain.acquisition.http import AcquisitionError, HttpClient
 from vueterrain.acquisition.sources import Need
@@ -69,6 +71,7 @@ def _open_vsicurl(url: str) -> Iterator[Any]:
             GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
             CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif",
             GDAL_HTTP_USERAGENT="vueterrain (+open data)",
+            GDAL_HTTP_TIMEOUT="30",
             GDAL_HTTP_MAX_RETRY="3",
             GDAL_HTTP_RETRY_DELAY="1",
         ),
@@ -77,21 +80,45 @@ def _open_vsicurl(url: str) -> Iterator[Any]:
         yield ds
 
 
+HEAD_TTL_S = 30 * 24 * 3600.0
+
+
 class CopernicusProvider:
-    def __init__(self, need: Need, client: HttpClient, opener: DatasetOpener | None = None) -> None:
+    def __init__(
+        self,
+        need: Need,
+        client: HttpClient,
+        opener: DatasetOpener | None = None,
+        cache: DiskCache | None = None,
+    ) -> None:
         self.need = need
         self.client = client
         self.opener = opener or _open_vsicurl
+        self.cache = cache
+
+    def _tile_exists(self, url: str) -> bool:
+        """HEAD (404 = pas de dalle, mer), résultat mis en cache, 404 compris."""
+        if self.cache is None:
+            return self.client.head(url).status_code != 404
+        key = DiskCache.make_key("HEAD", url, (0, 0, 0, 0), 0.0, "status")
+
+        def fetch() -> bytes:
+            return str(self.client.head(url).status_code).encode()
+
+        def validate(raw: bytes) -> None:
+            if not raw.isdigit():
+                raise AcquisitionError("statut HEAD invalide")
+
+        raw = self.cache.get_or_fetch(key, fetch, max_age_s=HEAD_TTL_S, validate=validate)
+        return int(raw) != 404
 
     def read(self, grid: Grid) -> tuple[NDArray[np.float32], Provenance, int]:
         """MNS Copernicus reprojeté sur `grid` (L93). Retourne (données, provenance, nb dalles).
 
-        Les pixels sans dalle (mer) restent NaN.
+        Les pixels sans dalle (mer) restent NaN. Le tableau reprojeté est mis en cache (clé :
+        grille cible + dalles + résolution) : un 2e appel ne fait ni HEAD ni accès GDAL.
         """
         from pyproj import Transformer
-        from rasterio.transform import Affine
-        from rasterio.warp import Resampling, reproject
-        from rasterio.windows import Window, from_bounds
 
         xmin, ymin, xmax, ymax = grid.bounds
         n = 41
@@ -115,25 +142,82 @@ class CopernicusProvider:
         pad = 3 * 0.000278  # quelques pixels de marge pour l'interpolation
         lon_min, lon_max = float(np.min(lon)) - pad, float(np.max(lon)) + pad
         lat_min, lat_max = float(np.min(lat)) - pad, float(np.max(lat)) + pad
+        tiles = tiles_for_lonlat_bounds(lon_min, lat_min, lon_max, lat_max)
 
+        key = DiskCache.make_key(
+            "COPERNICUS", self.need.layer or "", grid.bounds, grid.res, "npz",
+            ",".join(tile_name(lo, la) for lo, la in tiles) + f"|{grid.shape}",
+        )  # fmt: skip
+
+        def validate(raw: bytes) -> None:
+            try:
+                with np.load(io.BytesIO(raw), allow_pickle=False) as z:
+                    ok = z["data"].shape == grid.shape and z["data"].dtype == np.float32
+                    int(z["used"])
+            except Exception as e:
+                raise AcquisitionError(f"cache Copernicus illisible : {e}") from e
+            if not ok:
+                raise AcquisitionError("cache Copernicus de forme inattendue")
+
+        def compute() -> bytes:
+            data, used = self._compute(grid, tiles, (lon_min, lat_min, lon_max, lat_max))
+            buf = io.BytesIO()
+            np.savez(buf, data=data, used=np.int64(used))
+            return buf.getvalue()
+
+        if self.cache is not None:
+            raw = self.cache.get_or_fetch(key, compute, validate=validate)
+        else:
+            raw = compute()
+        with np.load(io.BytesIO(raw), allow_pickle=False) as z:
+            dst = z["data"].astype(np.float32)
+            used = int(z["used"])
+        prov = Provenance(
+            source="Copernicus DEM GLO-30 (AWS open data, COG)",
+            layer=self.need.layer or "",
+            url=self.need.url,
+            resolution=self.need.native_res,
+            license=self.need.license,
+            attribution=self.need.attribution,
+            fallback_used=True,
+            nodata_fraction=float(np.isnan(dst).mean()),
+            notes=(COPERNICUS_NOTE, f"{used} dalle(s) lue(s) en fenêtré via HTTP range"),
+        )
+        return dst, prov, used
+
+    def _compute(
+        self,
+        grid: Grid,
+        tiles: list[tuple[int, int]],
+        lonlat: tuple[float, float, float, float],
+    ) -> tuple[NDArray[np.float32], int]:
+        from rasterio.errors import RasterioError
+        from rasterio.transform import Affine
+        from rasterio.warp import Resampling, reproject
+        from rasterio.windows import Window, from_bounds
+
+        lon_min, lat_min, lon_max, lat_max = lonlat
         dst = np.full(grid.shape, np.nan, dtype=np.float32)
         dst_transform = Affine(*grid.transform.to_affine_tuple())
         used = 0
-        for lo, la in tiles_for_lonlat_bounds(lon_min, lat_min, lon_max, lat_max):
+        for lo, la in tiles:
             url = tile_url(self.need, lo, la)
-            if self.client.head(url).status_code == 404:  # pas de dalle (mer)
+            if not self._tile_exists(url):  # pas de dalle (mer)
                 continue
             self.client.note_external(url)  # GDAL accède au réseau hors du client httpx
-            with self.opener(url) as ds:
-                win = from_bounds(lon_min, lat_min, lon_max, lat_max, transform=ds.transform)
-                win = win.round_offsets(op="floor").round_lengths(op="ceil")
-                win = win.intersection(Window(0, 0, ds.width, ds.height))
-                if win.width <= 0 or win.height <= 0:
-                    continue
-                src = ds.read(1, window=win).astype(np.float32)
-                src_transform = ds.window_transform(win)
-                src_nodata = ds.nodata
-                src_crs = ds.crs
+            try:
+                with self.opener(url) as ds:
+                    win = from_bounds(lon_min, lat_min, lon_max, lat_max, transform=ds.transform)
+                    win = win.round_offsets(op="floor").round_lengths(op="ceil")
+                    win = win.intersection(Window(0, 0, ds.width, ds.height))
+                    if win.width <= 0 or win.height <= 0:
+                        continue
+                    src = ds.read(1, window=win).astype(np.float32)
+                    src_transform = ds.window_transform(win)
+                    src_nodata = ds.nodata
+                    src_crs = ds.crs
+            except (RasterioError, OSError) as e:
+                raise AcquisitionError(f"lecture Copernicus impossible ({url}) : {e}") from e
             reproject(
                 source=src,
                 destination=dst,
@@ -151,15 +235,4 @@ class CopernicusProvider:
             raise AcquisitionError(
                 "aucune dalle Copernicus GLO-30 sur l'emprise (mer ou hors zone)"
             )
-        prov = Provenance(
-            source="Copernicus DEM GLO-30 (AWS open data, COG)",
-            layer=self.need.layer or "",
-            url=self.need.url,
-            resolution=self.need.native_res,
-            license=self.need.license,
-            attribution=self.need.attribution,
-            fallback_used=True,
-            nodata_fraction=float(np.isnan(dst).mean()),
-            notes=(COPERNICUS_NOTE, f"{used} dalle(s) lue(s) en fenêtré via HTTP range"),
-        )
-        return dst, prov, used
+        return dst, used

@@ -11,6 +11,7 @@ import pytest
 from tests.test_acquisition_fakes import FakeGeoplateforme, base_z, make_env, make_sources
 from vueterrain.acquisition import (
     ALLOWED_HOSTS,
+    AcquisitionError,
     GeoplateformeElevationProvider,
     GeoplateformeOrthoProvider,
     ServiceExceptionError,
@@ -55,11 +56,65 @@ def test_lidar_native_single_tile_exact(tmp_path):
     assert prov.license and prov.attribution.startswith("© IGN")
 
 
-def test_geotiff_variant_gives_same_grid_not_supported_by_fake(tmp_path):
-    """Le chemin GeoTIFF existe ; le faux serveur ne sert que du BIL : erreur claire."""
-    _, _, _, p = provider(tmp_path, use_geotiff=True)
-    with pytest.raises(Exception):  # noqa: B017  (réponse 'BIL' pour un format GeoTIFF)
+def test_geotiff_variant_equals_bil_and_ignores_unknown_crs(tmp_path):
+    """GeoTIFF serveur (WKT « unknown », EPSG None) : mêmes valeurs que le BIL, CRS imposé."""
+    server = FakeGeoplateforme()
+    _, _, _, p_bil = provider(tmp_path / "a", server)
+    _, _, _, p_tif = provider(tmp_path / "b", server, use_geotiff=True)
+    a = p_bil.get_elevation(BBOX, 0.5, SurfaceKind.DTM)
+    b = p_tif.get_elevation(BBOX, 0.5, SurfaceKind.DTM)
+    assert np.array_equal(a.data, b.data) and b.crs == "EPSG:2154"
+    assert any("image/geotiff" in str(r.url).replace("%2F", "/") for r in server.requests)
+
+
+def test_truncated_response_does_not_poison_cache(tmp_path):
+    server = FakeGeoplateforme()
+    server.truncate = True
+    _, client, cache, p = provider(tmp_path, server)
+    with pytest.raises(AcquisitionError, match="BIL"):
         p.get_elevation(BBOX, 0.5, SurfaceKind.DTM)
+    layer_files = [f for f in cache.root.rglob("*.bin") if f.stat().st_size > 100_000]
+    assert not layer_files  # rien d'invalide n'a été écrit
+    server.truncate = False
+    r = p.get_elevation(BBOX, 0.5, SurfaceKind.DTM)
+    assert np.array_equal(r.data, truth(r))
+    # une entrée déjà corrompue dans le cache est ignorée puis re-téléchargée
+    for f in cache.root.rglob("*.bin"):
+        if f.stat().st_size > 100_000:
+            f.write_bytes(b"garbage")
+    r2 = p.get_elevation(BBOX, 0.5, SurfaceKind.DTM)
+    assert np.array_equal(r2.data, r.data)
+
+
+def test_boundary_bias_corrected_and_blended_without_wall(tmp_path):
+    """RGE biaisé de +1.4 m avec un résidu local : pas de mur à la limite LiDAR/RGE."""
+    server = FakeGeoplateforme()
+    server.lidar_hole = lambda X, Y: X > 550100
+
+    def rge_bias(z, X, Y):  # type: ignore[no-untyped-def]
+        z += 1.1 + 0.4 * np.sin(X / 7.0)  # biais 1.1 (+0.3 déjà là) + ondulation locale
+
+    server.rge_mixed = rge_bias
+    _, _, _, p = provider(tmp_path, server)
+    r = p.get_elevation(BBOX, 0.5, SurfaceKind.DTM)
+    X, Y = r.cell_centers()
+    hole = X > 550100
+    lid = truth(r)
+    assert np.array_equal(r.data[~hole], lid[~hole])  # LiDAR valide jamais modifié
+    # saut à la limite : sans correction il vaudrait 1.4 ± 0.4 m
+    j = int(np.argmax(hole[0]))
+    jump = np.abs(r.data[:, j] - r.data[:, j - 1])
+    assert jump.max() < 0.3
+    # loin de la limite : RGE + biais médian (fondu terminé), sans mur
+    far = X > 550100 + 15
+    resid = r.data[far] - (lid[far] + 0.4 * np.sin(X[far] / 7.0))
+    assert abs(float(np.median(resid))) < 0.4  # borné par l'amplitude de l'ondulation locale
+    notes = " ".join(n for pv in r.provenance for n in pv.notes)
+    assert (
+        "biais médian LiDAR−RGE -1." in notes
+        and "écart-type" in notes
+        and "fondu sur 10 m" in notes
+    )
 
 
 def test_multi_tile_assembly_has_no_seam(tmp_path):
@@ -104,8 +159,8 @@ def test_native_nodata_exact_and_real_deep_value_kept(tmp_path):
     hole = (X > 550150) & (Y > 6237850)
     # vraie valeur -12 m conservée en LiDAR natif (pas de seuil -10 m)
     assert np.all(r.data[q & ~hole] == -12.0)
-    # trous comblés par RGE ALTI = terrain + 0.3 (bilinéaire exact sur un terrain linéaire)
-    expected = (base_z(X, Y) + 0.3).astype(np.float32)
+    # trous comblés par RGE ALTI corrigé du biais (-0.3 m) = terrain exact (terrain linéaire)
+    expected = base_z(X, Y).astype(np.float32)
     assert np.allclose(r.data[hole], expected[hole], atol=1e-3)
     # hors trou : LiDAR inchangé
     assert np.array_equal(r.data[~hole & ~q], truth(r)[~hole & ~q])
@@ -125,8 +180,9 @@ def test_hole_fallback_only_in_holes_with_provenance(tmp_path):
     assert any("comblés" in n for n in lidar.notes)
     X, Y = r.cell_centers()
     hole = (X > 550100) & (Y < 6237750)
-    assert np.allclose(r.data[hole], (base_z(X, Y) + 0.3)[hole], atol=1e-3)
-    assert np.array_equal(r.data[~hole], truth(r)[~hole])
+    assert np.allclose(r.data[hole], base_z(X, Y)[hole], atol=1e-3)  # biais -0.3 m corrigé
+    assert np.array_equal(r.data[~hole], truth(r)[~hole])  # LiDAR valide jamais modifié
+    assert any("biais médian LiDAR−RGE -0.30 m" in n for n in rge.notes)
 
 
 def test_no_lidar_tile_falls_back_to_rgealti_whole_area(tmp_path):
@@ -349,6 +405,7 @@ def test_acquire_scene_progress_and_hosts(tmp_path):
         cache=cache,
     )
     assert client.request_count == n and res2.cache_misses == 0 and res2.cache_hits > 0
+    assert res2.hosts_contacted == set()  # delta de l'appel, pas cumulatif
     assert np.array_equal(res2.scene.dtm.data, scene.dtm.data)
     assert (
         acquire_scene(

@@ -19,9 +19,14 @@ ABOVE_GROUND_THRESHOLD_M = 0.5  # MNH > seuil => sursol
 class TerrainScene:
     """Données nécessaires au rendu et au maillage.
 
-    * dtm / dsm : même grille (même transform et même forme), zone proche, NaN comblés.
-    * far_dem : DEM grossier étendu (horizon), peut être None.
-    * ortho : RGB uint8, peut avoir une résolution différente mais même emprise.
+    * dtm / dsm : même grille (même transform et même forme), zone proche. Grille native IGN
+      contenant `bbox.snap(res)` (débord possible de res/2 par côté, ADR 0005). Les trous
+      résiduels sont comblés par `acquire()` sauf au-delà de 50 % de nodata (NaN + warning).
+    * far_dem : DEM grossier étendu (horizon) ; None si non demandé ou indisponible ; peut
+      contenir des NaN (mer sans dalle Copernicus).
+    * ortho : RGB uint8, résolution propre, emprise exacte `bbox.snap(res_ortho)` (donc
+      légèrement plus petite que dtm/dsm).
+    * warnings : avertissements d'acquisition dédoublonnés (replis, raccords, sursol absent).
     """
 
     bbox: Bbox

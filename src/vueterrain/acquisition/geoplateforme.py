@@ -15,6 +15,7 @@ from dataclasses import replace
 import numpy as np
 from numpy.typing import NDArray
 
+from vueterrain.acquisition.blend import fill_with_blend, needed_mask
 from vueterrain.acquisition.cache import DiskCache
 from vueterrain.acquisition.copernicus import CopernicusProvider, DatasetOpener
 from vueterrain.acquisition.grid import Grid, make_grid, resample_bilinear
@@ -148,7 +149,7 @@ class GeoplateformeElevationProvider:
             cop_need = ctx.sources.need("far_dem_fallback")
             try:
                 cop, cprov, _ = CopernicusProvider(
-                    cop_need, ctx.client, self._copernicus_opener
+                    cop_need, ctx.client, self._copernicus_opener, ctx.cache
                 ).read(grid)
                 if arr is None:
                     arr = cop
@@ -285,14 +286,14 @@ class GeoplateformeElevationProvider:
             note = "repli RGE ALTI sur toute l'emprise (pas de LiDAR HD)"
             return rge, [replace(rprov, notes=rprov.notes + (note,))]
         holes = np.isnan(lidar)
-        rge, rprov = self._rgealti_on_grid(grid, holes, progress)
-        filled = holes & ~np.isnan(rge)
-        out = lidar.copy()
-        out[filled] = rge[filled]
+        need_mask = needed_mask(holes, grid.res) if not holes.all() else None
+        rge, rprov = self._rgealti_on_grid(grid, need_mask, progress)
+        out, info = fill_with_blend(lidar, rge, grid.res)
         remaining = float(np.isnan(out).mean())
         note = (
             f"{lprov.nodata_fraction:.2%} de trous LiDAR HD comblés par RGE ALTI "
-            f"(bilinéaire, uniquement dans les trous) ; reste {remaining:.2%} sans donnée"
+            f"(bilinéaire, uniquement dans les trous ; pixels LiDAR valides inchangés) ; "
+            f"reste {remaining:.2%} sans donnée ; {info.note()}"
         )
         return out, [
             replace(lprov, fallback_used=True, notes=lprov.notes + (note,)),

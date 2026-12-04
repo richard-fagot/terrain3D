@@ -86,6 +86,7 @@ def acquire(
     ortho = GeoplateformeOrthoProvider(sources, client, cache)
     warnings: list[str] = []
     h0, m0 = cache.stats.hits, cache.stats.misses
+    j0 = len(client.requests)  # hôtes/compteurs : delta de cet appel uniquement
 
     def step(name: str, lo: float, hi: float) -> Callable[[float], None]:
         def cb(frac: float) -> None:
@@ -137,12 +138,19 @@ def acquire(
         for i, (x, y) in enumerate(viewpoints_xy):
             try:
                 pano[i] = find_nearest_360(
-                    x, y, panoramax_radius_m, client=client, cache=cache, sources=sources
+                    x,
+                    y,
+                    panoramax_radius_m,
+                    client=client,
+                    cache=cache,
+                    sources=sources,
+                    warnings=warnings,
                 )
             except AcquisitionError as e:
                 pano[i] = None
                 warnings.append(f"Panoramax : {e}")
 
+    warnings = list(dict.fromkeys(warnings))  # sans doublon (le MNS reprend les notes du MNT)
     zdata = dtm.data.astype(np.float32)
     zmin = float(np.nanmin(zdata)) if not np.isnan(zdata).all() else 0.0
     frame = LocalFrame.from_bbox(bbox, origin_z=float(np.floor(zmin)))
@@ -155,7 +163,7 @@ def acquire(
         scene,
         warnings,
         pano,
-        client.hosts_contacted(),
+        client.hosts_contacted(j0),
         cache.stats.hits - h0,
         cache.stats.misses - m0,
     )

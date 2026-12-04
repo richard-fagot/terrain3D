@@ -71,6 +71,13 @@ vérifiée à chaque exécution (index WFS vide dans bbox + 500 m, LiDAR 100 % n
     sont couverts par la dilatation autour du nodata.
   - La dilatation se fait sur l'emprise assemblée (pas par tuile) : aucune couture.
 - Valeurs de mer RGE ALTI : `0.0` conservé (altitude valide), `-99999` masqué.
+- **Valeurs négatives résiduelles en zone topo-bathy** (golfe du Morbihan, RGE ALTI à 25 m) : la
+  mosaïque contient des altitudes négatives légitimes (bathymétrie côtière) et des pixels mixtes
+  entre -10 m et 0 que ni le seuil `valid_min_m` ni la dilatation ne distinguent de façon sûre.
+  Elles sont conservées telles quelles quand elles sont ≥ `valid_min_m` ; le relief lointain peut
+  donc contenir des creux côtiers fictifs de quelques mètres sous 0. Le moteur d'horizon ne doit
+  pas les interpréter comme du relief (le ciel/la mer au niveau 0 prime) ; à re-mesurer si le
+  rendu lointain y est sensible.
 
 ### Grille native alignée
 Les dalles IGN ont leurs centres de pixel sur les multiples de la résolution (BBOX décalée de
@@ -99,6 +106,16 @@ Nom de dalle : `floor(lat)` et `floor(lon)` signés, puis valeur absolue (lon �
 par HEAD 200). Pas de dalle en mer. Registration `AREA_OR_POINT=Point` (valeur au nœud : demi-pixel).
 DSM (surface), altitudes EGM2008 (écart à NGF-IGN69 ≲ 1 m, constat manuel). Licence :
 https://spacedata.copernicus.eu/en/web/guest/collections/copernicus-digital-elevation-model/#Licencing
+
+## Panoramax : hôte d'asset hors liste blanche (option non retenue)
+Certaines photos ont un asset redirigé vers un hébergeur (OVH) absent de la liste blanche. Option
+**non retenue pour l'instant** : ajouter cet hôte. Le client ignore le candidat (consigné dans
+`warnings`) et essaie le suivant ; réexaminer si trop de photos 360° sont écartées.
+
+## Raccord LiDAR HD / RGE ALTI
+Le repli RGE ALTI a un biais par rapport au LiDAR HD (mesuré jusqu'à ≈ 1 m, parfois plus). Le
+module mesure le biais médian sur une bande de recouvrement de 20 m, le corrige et fond le résidu
+local sur 10 m ; biais, écart-type et largeur de fondu sont dans `Provenance.notes` (ADR 0005).
 
 ## Conséquences
 - Les couches LiDAR ne retombent pas sur RGE ALTI hors couverture : le client détecte le trou

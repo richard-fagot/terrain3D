@@ -36,6 +36,31 @@ def make_sources(tile_px: int | None = None) -> Sources:
     return Sources.from_dict(raw)
 
 
+def _geotiff(z: NDArray[np.float32], xmin: float, ymax: float, xmax: float) -> bytes:
+    """GeoTIFF float32 façon serveur IGN : CRS « unknown » (EPSG non reconnu)."""
+    from rasterio.crs import CRS
+    from rasterio.io import MemoryFile
+    from rasterio.transform import from_origin
+
+    h, w = z.shape
+    px = (xmax - xmin) / w
+    wkt = (
+        'PROJCS["EPSG:2154",GEOGCS["unknown",DATUM["unnamed",SPHEROID["WGS 84",6378137,298.257]],'
+        'PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],'
+        'PROJECTION["Lambert_Conformal_Conic_2SP"],PARAMETER["latitude_of_origin",46.5],'
+        'PARAMETER["central_meridian",3],PARAMETER["standard_parallel_1",49],'
+        'PARAMETER["standard_parallel_2",44],PARAMETER["false_easting",700000],'
+        'PARAMETER["false_northing",6600000],UNIT["metre",1]]'
+    )
+    with MemoryFile() as mf:
+        with mf.open(
+            driver="GTiff", height=h, width=w, count=1, dtype="float32",
+            crs=CRS.from_wkt(wkt), transform=from_origin(xmin, ymax, px, px),
+        ) as ds:  # fmt: skip
+            ds.write(z, 1)
+        return mf.read()
+
+
 class FakeGeoplateforme:
     def __init__(self, sources: Sources | None = None) -> None:
         self.sources = sources or load_sources()
@@ -52,6 +77,7 @@ class FakeGeoplateforme:
         self.blank_layers: set[str] = set()
         self.xml_layers: set[str] = set()
         self.copernicus_404 = False
+        self.truncate = False  # réponse BIL tronquée (cache poisoning)
 
     # ------------------------------------------------------------------ helpers
     def _layers(self) -> dict[str, str]:
@@ -121,11 +147,16 @@ class FakeGeoplateforme:
                 self.rge_mixed(z, X, Y)
         else:
             return httpx.Response(400, text="couche ?")
-        return httpx.Response(
-            200,
-            headers={"content-type": "image/x-bil;bits=32"},
-            content=z.astype("<f4").tobytes(),
-        )
+        if q["FORMAT"] == "image/geotiff":
+            return httpx.Response(
+                200,
+                headers={"content-type": "image/geotiff"},
+                content=_geotiff(z, xmin, ymax, xmax),
+            )
+        body = z.astype("<f4").tobytes()
+        if self.truncate:
+            body = body[: len(body) // 2]
+        return httpx.Response(200, headers={"content-type": "image/x-bil;bits=32"}, content=body)
 
     def _wfs(self, q: dict[str, str]) -> httpx.Response:
         tn = q["TYPENAMES"]

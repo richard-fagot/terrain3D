@@ -23,6 +23,7 @@ from vueterrain.acquisition.http import (
     host_of,
 )
 from vueterrain.acquisition.sources import Sources, load_sources
+from vueterrain.acquisition.wms import check_image
 
 SEARCH_TTL_S = 24 * 3600.0
 SEARCH_LIMIT = 200
@@ -54,6 +55,14 @@ def is_360(props: dict[str, Any]) -> bool:
     return len(dims) == 2 and dims[1] > 0 and abs(dims[0] / dims[1] - 2.0) < 0.02
 
 
+def _validate_search(raw: bytes) -> None:
+    try:
+        if not isinstance(json.loads(raw)["features"], list):
+            raise ValueError("features")
+    except (ValueError, KeyError, TypeError) as e:
+        raise AcquisitionError("réponse STAC illisible") from e
+
+
 def find_nearest_360(
     x: float,
     y: float,
@@ -62,8 +71,14 @@ def find_nearest_360(
     client: HttpClient | None = None,
     cache: DiskCache | None = None,
     sources: Sources | None = None,
+    warnings: list[str] | None = None,
 ) -> Panoramax360 | None:
-    """Photo 360° la plus proche de (x, y) (L93) dans un rayon `radius_m`, ou None."""
+    """Photo 360° la plus proche de (x, y) (L93) dans un rayon `radius_m`, ou None.
+
+    Un candidat dont l'asset est hébergé hors liste blanche (y compris par redirection) est
+    écarté (consigné dans `warnings`) et le suivant est essayé.
+    """
+    warnings = warnings if warnings is not None else []
     from pyproj import Transformer
 
     client = client or default_client()
@@ -87,34 +102,47 @@ def find_nearest_360(
             return client.get(f"{api}/search", params=params).content
 
         try:
-            raw = cache.get_or_fetch(key, fetch, max_age_s=SEARCH_TTL_S)
+            raw = cache.get_or_fetch(key, fetch, max_age_s=SEARCH_TTL_S, validate=_validate_search)
             feats = json.loads(raw).get("features", [])
         except (AcquisitionError, ValueError) as e:
             errors.append(f"{api}: {e}")
             continue
         answered = True
-        best: tuple[float, dict[str, Any], float, float] | None = None
+        cands: list[tuple[float, dict[str, Any], float, float]] = []
         for f in feats:
             props = f.get("properties", {})
             sd = (f.get("assets") or {}).get("sd", {}).get("href")
-            if not sd or not is_360(props) or host_of(sd) not in ALLOWED_HOSTS:
+            if not sd or not is_360(props):
+                continue
+            if host_of(sd) not in ALLOWED_HOSTS:
+                warnings.append(f"Panoramax {f.get('id')} ignorée : asset hors liste blanche")
                 continue
             lon, lat = f["geometry"]["coordinates"][:2]
             fx, fy = to_l93.transform(lon, lat)
             d = math.hypot(fx - x, fy - y)
-            if d <= radius_m and (best is None or d < best[0]):
-                best = (d, f, fx, fy)
-        if best is None:
+            if d <= radius_m:
+                cands.append((d, f, fx, fy))
+        cands.sort(key=lambda c: c[0])
+        chosen: tuple[float, dict[str, Any], float, float, str] | None = None
+        for d, f, fx, fy in cands:
+            sd = f["assets"]["sd"]["href"]
+            ikey = DiskCache.make_key("panoramax-asset", f["id"], (0, 0, 0, 0), 0.0, "sd")
+
+            def fetch_asset(url: str = sd) -> bytes:
+                return client.get(url, ogc_check=False).content
+
+            try:
+                cache.get_or_fetch(ikey, fetch_asset, suffix=".jpg", validate=check_image)
+            except AcquisitionError as e:  # dont HostNotAllowedError (redirection hors liste)
+                warnings.append(f"Panoramax {f.get('id')} ignorée : {e}")
+                continue
+            chosen = (d, f, fx, fy, ikey)
+            break
+        if chosen is None:
             continue
-        d, f, fx, fy = best
+        d, f, fx, fy, ikey = chosen
         props = f["properties"]
         sd = f["assets"]["sd"]["href"]
-        ikey = DiskCache.make_key("panoramax-asset", f["id"], (0, 0, 0, 0), 0.0, "sd")
-
-        def fetch_asset(url: str = sd) -> bytes:
-            return client.get(url, ogc_check=False).content
-
-        cache.get_or_fetch(ikey, fetch_asset, suffix=".jpg")
         dims = (props.get("pers:interior_orientation") or {}).get("sensor_array_dimensions")
         lic_link = next(
             (link.get("href") for link in f.get("links", []) if link.get("rel") == "license"), None

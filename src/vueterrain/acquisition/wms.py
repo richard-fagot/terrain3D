@@ -54,6 +54,17 @@ def decode_geotiff(raw: bytes, w: int, h: int) -> NDArray[np.float32]:
     return a
 
 
+def check_image(raw: bytes, w: int | None = None, h: int | None = None) -> None:
+    """Vérifie qu'une image est décodable (et de la bonne taille) avant mise en cache."""
+    try:
+        img = Image.open(io.BytesIO(raw))
+        img.load()
+    except Exception as e:
+        raise AcquisitionError(f"image illisible : {e}") from e
+    if w is not None and h is not None and img.size != (w, h):
+        raise AcquisitionError(f"image {img.size}, attendu {(w, h)}")
+
+
 @dataclass(frozen=True, slots=True)
 class LidarCoverage:
     n_tiles: int
@@ -96,7 +107,15 @@ class WmsFetcher:
             }
             return self.client.get(need.url, params=params).content
 
-        return self.cache.get_or_fetch(key, fetch)
+        def validate(raw: bytes) -> None:
+            if fmt.startswith(BIL_FORMAT_PREFIX):
+                decode_bil(raw, w, h, need.byte_order_code)
+            elif fmt == GEOTIFF_FORMAT:
+                decode_geotiff(raw, w, h)
+            else:
+                check_image(raw, w, h)
+
+        return self.cache.get_or_fetch(key, fetch, validate=validate)
 
     def fetch_elevation(
         self,
@@ -166,12 +185,15 @@ class WmsFetcher:
             }
             return self.client.get(svc.url, params=params).content
 
-        raw = self.cache.get_or_fetch(key, fetch, max_age_s=WFS_TTL_S)
-        try:
-            feats = json.loads(raw)["features"]
-        except (ValueError, KeyError) as e:
-            raise AcquisitionError(f"réponse WFS illisible ({svc.typename})") from e
-        return list(feats)
+        def validate(raw: bytes) -> None:
+            try:
+                if not isinstance(json.loads(raw)["features"], list):
+                    raise ValueError("features")
+            except (ValueError, KeyError, TypeError) as e:
+                raise AcquisitionError(f"réponse WFS illisible ({svc.typename})") from e
+
+        raw = self.cache.get_or_fetch(key, fetch, max_age_s=WFS_TTL_S, validate=validate)
+        return list(json.loads(raw)["features"])
 
     def lidar_coverage(
         self, svc: WfsService, bbox: tuple[float, float, float, float]

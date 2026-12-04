@@ -48,7 +48,7 @@ class DiskCache:
         extra: str = "",
     ) -> str:
         payload = json.dumps(
-            [service, layer, [round(float(v), 3) for v in bbox], round(float(resolution), 6), fmt]
+            [service, layer, [round(float(v), 6) for v in bbox], round(float(resolution), 6), fmt]
             + ([extra] if extra else []),
             ensure_ascii=True,
         )
@@ -95,10 +95,21 @@ class DiskCache:
         fetch: Callable[[], bytes],
         max_age_s: float | None = None,
         suffix: str = ".bin",
+        validate: Callable[[bytes], None] | None = None,
     ) -> bytes:
+        """Lit le cache ou télécharge. `validate` (lève si invalide) est appelé AVANT toute
+        écriture : une réponse corrompue n'empoisonne pas le cache ; une entrée déjà invalide
+        est ignorée et re-téléchargée."""
         data = self.get(key, max_age_s, suffix)
+        if data is not None and validate is not None:
+            try:
+                validate(data)
+            except Exception:
+                data = None
         if data is None:
             data = fetch()
+            if validate is not None:
+                validate(data)
             self.put(key, data, suffix)
         return data
 

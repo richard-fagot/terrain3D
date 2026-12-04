@@ -111,7 +111,6 @@ class HttpClient:
         self._lock = threading.Lock()
         self._last_start = -1e9
         self.requests: list[RequestRecord] = []
-        self._external: set[str] = set()
 
     # ------------------------------------------------------------------ journal
     @property
@@ -119,18 +118,18 @@ class HttpClient:
         """Nombre de requêtes réellement émises (tentatives de retry comprises)."""
         return len(self.requests)
 
-    def hosts_contacted(self) -> set[str]:
-        """Hôtes contactés (requêtes httpx + accès GDAL déclarés via `note_external`)."""
-        return {r.host for r in self.requests} | set(self._external)
+    def hosts_contacted(self, since: int = 0) -> set[str]:
+        """Hôtes contactés (httpx + accès GDAL) depuis l'entrée `since` du journal."""
+        return {r.host for r in self.requests[since:]}
 
     def reset_journal(self) -> None:
         self.requests.clear()
-        self._external.clear()
 
     def note_external(self, url: str) -> str:
-        """Déclare un accès réseau fait hors du client (GDAL /vsicurl/) ; contrôle l'hôte."""
+        """Déclare un accès réseau fait hors du client (GDAL /vsicurl/) : contrôle l'hôte et
+        l'inscrit au journal (compté dans `request_count`, méthode « GDAL »)."""
         host = check_host(url)
-        self._external.add(host)
+        self.requests.append(RequestRecord("GDAL", host, url, None, 0))
         return host
 
     # ------------------------------------------------------------------ requêtes

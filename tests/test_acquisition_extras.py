@@ -26,7 +26,8 @@ from vueterrain.domain import Bbox, SurfaceKind
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_COP = ROOT / "data/samples/copernicus_glo30_200px.tif"
-FAR = Bbox(549600, 6237300, 550600, 6238300)  # dans la fenêtre de l'échantillon Copernicus
+FAR = Bbox(549600, 6237300, 550600, 6238300)
+BBOX_NEAR = Bbox(550000, 6237700, 550200, 6237900)  # dans la fenêtre de l'échantillon Copernicus
 
 
 @contextlib.contextmanager
@@ -230,3 +231,146 @@ def test_panoramax_all_apis_down_is_an_error(tmp_path):
     )
     with pytest.raises(AcquisitionError, match="Panoramax indisponible"):
         find_nearest_360(550114.3, 6237783.3, 500.0, client=client, cache=DiskCache(tmp_path))
+
+
+# --------------------------------------------------------------------------- cache Copernicus
+class CountingOpener:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.calls = 0
+        self.error = error
+
+    @contextlib.contextmanager
+    def __call__(self, url: str):  # type: ignore[no-untyped-def]
+        import rasterio
+
+        self.calls += 1
+        if self.error:
+            raise self.error
+        with rasterio.open(SAMPLE_COP) as ds:
+            yield ds
+
+
+def refusing_client() -> HttpClient:
+    def refuse(req: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"requête réseau interdite : {req.url}")
+
+    return HttpClient(transport=httpx.MockTransport(refuse), sleep=lambda s: None, max_rps=0)
+
+
+def test_copernicus_fallback_is_cached_offline_replay_identical(tmp_path):
+    from vueterrain.acquisition import acquire
+
+    server = FakeGeoplateforme()
+    server.rge_hole = lambda X, Y: X > 550200
+    server, client, cache = make_env(tmp_path, server)
+    kw = dict(far_radius_m=500.0, far_resolution=25.0, with_ortho=False)
+    first = acquire(BBOX_NEAR, sources=server.sources, client=client, cache=cache, **kw)  # type: ignore[arg-type]
+    far1 = first.scene.far_dem
+    assert far1 is not None and len(far1.provenance) == 2  # RGE ALTI + Copernicus
+    assert any(r.method == "GDAL" for r in client.requests)  # accès GDAL comptés
+    assert any(r.method == "HEAD" for r in client.requests)
+    # rejeu : transport qui refuse tout ET opener GDAL qui lève
+    from vueterrain.acquisition import GeoplateformeElevationProvider
+    from vueterrain.acquisition.cache import DiskCache
+
+    offline = refusing_client()
+    cache2 = DiskCache(str(tmp_path))
+    p = GeoplateformeElevationProvider(
+        server.sources, offline, cache2, copernicus_opener=CountingOpener(RuntimeError("GDAL"))
+    )
+    far2 = p.get_far_dem(far1.bbox.buffer(-12.5), 25.0)  # même grille cible
+    assert far2.shape == far1.shape and far2.transform == far1.transform
+    assert np.array_equal(far2.data, far1.data, equal_nan=True)
+    assert offline.request_count == 0 and not np.isnan(far2.data).any()
+    assert far2.provenance[1].fallback_used and "EGM2008" in " ".join(far2.provenance[1].notes)
+
+
+def test_copernicus_head_404_is_cached(tmp_path):
+    server = FakeGeoplateforme()
+    server.copernicus_404 = True
+    server.rge_hole = lambda X, Y: X > 0
+    server, client, p = far_provider(tmp_path, server)
+    p.get_elevation(FAR, 25.0, SurfaceKind.FAR_DEM)
+    heads = sum(r.method == "HEAD" for r in client.requests)
+    assert heads >= 1
+    p.get_elevation(FAR, 25.0, SurfaceKind.FAR_DEM)
+    assert sum(r.method == "HEAD" for r in client.requests) == heads  # 404 mis en cache
+
+
+def test_gdal_error_becomes_acquisition_error_and_scene_survives(tmp_path):
+    from rasterio.errors import RasterioIOError
+
+    from vueterrain.acquisition import acquire
+
+    server = FakeGeoplateforme()
+    server.rge_hole = lambda X, Y: X > 550200
+    server, client, cache = make_env(tmp_path, server)
+    # 1) au niveau du fournisseur de repli : AcquisitionError
+    need = server.sources.need("far_dem_fallback")
+    cop = CopernicusProvider(need, client, CountingOpener(RasterioIOError("HTTP 503")), cache)
+    with pytest.raises(AcquisitionError, match="lecture Copernicus impossible"):
+        cop.read(make_grid(FAR, 25.0))
+    # 2) acquire() ne plante pas : relief lointain RGE ALTI avec trous, repli consigné
+    import vueterrain.acquisition.geoplateforme as gp
+
+    orig = gp.CopernicusProvider
+
+    def broken(need, client, opener, cache):  # type: ignore[no-untyped-def]
+        return orig(need, client, CountingOpener(RasterioIOError("timeout")), cache)
+
+    gp.CopernicusProvider = broken  # type: ignore[assignment,misc]
+    try:
+        res = acquire(
+            BBOX_NEAR,
+            far_radius_m=500.0,
+            far_resolution=25.0,
+            with_ortho=False,
+            sources=server.sources,
+            client=client,
+            cache=cache,
+        )
+    finally:
+        gp.CopernicusProvider = orig  # type: ignore[misc]
+    far = res.scene.far_dem
+    assert far is not None and far.nodata_fraction() > 0.3
+    assert "repli Copernicus impossible" in " ".join(n for p in far.provenance for n in p.notes)
+
+
+# --------------------------------------------------------------------------- Panoramax (suite)
+def test_panoramax_redirect_out_of_whitelist_skips_to_next_candidate(tmp_path):
+    feats = [feature("a", 100, 0), feature("b", 400, 0)]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/search"):
+            return httpx.Response(200, json={"features": feats})
+        if "/a/" in req.url.path and req.url.host == "panoramax.openstreetmap.fr":
+            return httpx.Response(302, headers={"location": "https://ovh.example.net/a.jpg"})
+        return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=SD_BYTES)
+
+    client = HttpClient(transport=httpx.MockTransport(handler), sleep=lambda s: None, max_rps=0)
+    warnings: list[str] = []
+    r = find_nearest_360(
+        550114.3, 6237783.3, 2000.0, client=client, cache=DiskCache(tmp_path), warnings=warnings
+    )
+    assert r is not None and r.id == "b"
+    assert any("a ignorée" in w and "non autorisé" in w for w in warnings)
+    assert "ovh.example.net" not in client.hosts_contacted()
+
+
+def test_panoramax_search_cache_key_keeps_6_decimals():
+    k1 = DiskCache.make_key("STAC", "search", (1.1561001, 43.2235, 1.2, 43.3), 0.0, "json")
+    k2 = DiskCache.make_key("STAC", "search", (1.1561009, 43.2235, 1.2, 43.3), 0.0, "json")
+    k3 = DiskCache.make_key("STAC", "search", (1.1561004, 43.2235, 1.2, 43.3), 0.0, "json")
+    assert k1 != k2 and k1 == k3
+
+
+def test_panoramax_garbage_search_not_cached(tmp_path):
+    client = HttpClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<html>oups</html>")),
+        sleep=lambda s: None,
+        max_rps=0,
+    )
+    cache = DiskCache(tmp_path)
+    with pytest.raises(AcquisitionError):
+        find_nearest_360(550114.3, 6237783.3, 500.0, client=client, cache=cache)
+    assert cache.size_bytes() == 0
