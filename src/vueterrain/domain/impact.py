@@ -1,0 +1,78 @@
+"""Résultats d'analyse : horizon, métriques d'impact, carte de chaleur."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+from numpy.typing import NDArray
+
+from vueterrain.domain.raster import Raster
+
+EARTH_RADIUS_M = 6_371_000.0
+REFRACTION_K = 0.13
+
+
+@dataclass(frozen=True, slots=True)
+class HorizonProfile:
+    """Horizon depuis un point de vue : pour chaque azimut, élévation max et distance de crête."""
+
+    viewpoint_id: str
+    azimuths_deg: NDArray[np.float64]  # (N,)
+    elevations_deg: NDArray[np.float64]  # (N,), corrigées courbure + réfraction
+    distances_m: NDArray[np.float64]  # (N,), distance horizontale de la crête
+    max_distance_m: float = 50_000.0
+    refraction_k: float = REFRACTION_K
+
+    def elevation_at(self, az_deg: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Interpolation circulaire de l'élévation d'horizon."""
+        az = np.concatenate([self.azimuths_deg - 360, self.azimuths_deg, self.azimuths_deg + 360])
+        el = np.tile(self.elevations_deg, 3)
+        return np.interp(np.mod(az_deg, 360.0), az, el)
+
+
+@dataclass(frozen=True, slots=True)
+class ImpactParams:
+    """Paramètres du score (formule : voir docs/adr, ADR « score d'impact »)."""
+
+    landscape_depth_m: float = 150.0  # au-delà = « paysage »
+    sector_falloff_deg: float = 30.0
+    # Pondérations des composantes du score (somme normalisée à l'usage).
+    w_landscape: float = 0.5
+    w_horizon: float = 0.3
+    w_solid_angle: float = 0.2
+    # Angle solide qui donne la composante « emprise » = 1 (saturation), en sr.
+    solid_angle_saturation_sr: float = 0.05
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectMetrics:
+    object_id: str
+    viewpoint_id: str
+    visible: bool
+    solid_angle_sr: float  # angle solide visible (pixels de l'objet effectivement vus)
+    az_extent_deg: float  # Δazimut des pixels visibles
+    el_extent_deg: float  # Δélévation des pixels visibles
+    landscape_masked_frac: float  # part du paysage (pondéré secteur) masquée, [0, 1]
+    horizon_masked_frac: float  # part de la ligne d'horizon masquée dans les secteurs, [0, 1]
+    sector_weight_mean: float  # poids secteur moyen des pixels de l'objet, [0, 1]
+    score: float  # 0-100
+    details: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class CandidatePosition:
+    x: float
+    y: float
+    score: float  # score combiné multi-points de vue (0-100, plus bas = moins gênant)
+    validated_score: float | None = None  # après rendu complet (top-N)
+
+
+@dataclass(slots=True)
+class HeatmapResult:
+    """`raster.data` : score 0-100 par position candidate ; NaN = position exclue."""
+
+    object_id: str
+    raster: Raster
+    best: list[CandidatePosition] = field(default_factory=list)
+    excluded_reasons: dict[str, int] = field(default_factory=dict)  # ex. {"pente": 120}

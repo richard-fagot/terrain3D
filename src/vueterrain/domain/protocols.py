@@ -1,0 +1,101 @@
+"""Protocoles (interfaces) entre modules. Les implémentations vivent hors de `domain/`.
+
+Toute implémentation doit respecter les conventions de `domain` (L93, NaN = nodata,
+azimut horaire depuis le nord, panorama colonne 0 = nord).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import Protocol, runtime_checkable
+
+from vueterrain.domain.geometry import Bbox
+from vueterrain.domain.impact import (
+    HeatmapResult,
+    HorizonProfile,
+    ImpactParams,
+    ObjectMetrics,
+)
+from vueterrain.domain.objects import SceneObject
+from vueterrain.domain.panorama import PanoramaBuffers, PanoramaSpec
+from vueterrain.domain.raster import Raster, SurfaceKind
+from vueterrain.domain.scene import TerrainScene
+from vueterrain.domain.viewpoint import Viewpoint
+
+ProgressCallback = Callable[[str, float], None]  # (étape, fraction 0..1)
+
+
+@runtime_checkable
+class ElevationProvider(Protocol):
+    """Fournit un raster d'altitude float32 (NaN = nodata) en EPSG:2154.
+
+    Le raster retourné couvre `bbox.snap(resolution)` au pas `resolution`.
+    `Raster.provenance` décrit la/les source(s) effectivement utilisées (replis inclus).
+    """
+
+    def get_elevation(self, bbox: Bbox, resolution: float, kind: SurfaceKind) -> Raster: ...
+
+
+@runtime_checkable
+class OrthoProvider(Protocol):
+    """Fournit une orthophoto RGB uint8 (rows, cols, 3) en EPSG:2154."""
+
+    def get_ortho(self, bbox: Bbox, resolution: float) -> Raster: ...
+
+
+@runtime_checkable
+class HorizonComputer(Protocol):
+    def compute(
+        self,
+        dem: Raster,
+        viewpoint: Viewpoint,
+        az_step_deg: float = 0.1,
+        max_distance_m: float = 50_000.0,
+    ) -> HorizonProfile: ...
+
+
+@runtime_checkable
+class PanoramaRenderer(Protocol):
+    """Rendu panoramique depuis `viewpoint` (ground_z renseigné).
+
+    `objects` vide => rendu de référence. L'objet d'index i a l'ID OBJECT_BASE + i.
+    `horizon` optionnel : utilisé pour remplir le fond (FAR_HORIZON) au-delà de la scène.
+    """
+
+    def render(
+        self,
+        scene: TerrainScene,
+        viewpoint: Viewpoint,
+        spec: PanoramaSpec,
+        objects: Sequence[SceneObject] = (),
+        horizon: HorizonProfile | None = None,
+        with_color: bool = True,
+    ) -> PanoramaBuffers: ...
+
+
+@runtime_checkable
+class ImpactEvaluator(Protocol):
+    def evaluate(
+        self,
+        reference: PanoramaBuffers,
+        with_objects: PanoramaBuffers,
+        objects: Sequence[SceneObject],
+        viewpoint: Viewpoint,
+        params: ImpactParams,
+        horizon: HorizonProfile | None = None,
+    ) -> list[ObjectMetrics]: ...
+
+
+@runtime_checkable
+class HeatmapComputer(Protocol):
+    def compute(
+        self,
+        scene: TerrainScene,
+        template: SceneObject,
+        viewpoints: Sequence[Viewpoint],
+        references: Sequence[PanoramaBuffers],
+        params: ImpactParams,
+        step_m: float = 1.0,
+        max_slope_pct: float = 15.0,
+        progress: ProgressCallback | None = None,
+    ) -> HeatmapResult: ...
