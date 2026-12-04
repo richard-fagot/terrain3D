@@ -185,20 +185,20 @@ def build_overlays(
             name="Carte de chaleur",
             zindex=5,
         ).add_to(fg)
-        for rank, c in enumerate(result.heatmap.best[:5], 1):
-            lat, lon = pl.l93_to_wgs84(c.x, c.y)
-            sc = c.validated_score if c.validated_score is not None else c.score
-            folium.Marker(
-                [lat, lon],
-                tooltip=f"#{rank} : score {sc:.1f} (plus bas = mieux)",
-                icon=folium.DivIcon(
+        for m in pl.heatmap_markers(result.heatmap.best):
+            lat, lon = pl.l93_to_wgs84(m.candidate.x, m.candidate.y)
+            icon: folium.Icon | folium.DivIcon
+            if m.is_sector_best:
+                icon = folium.Icon(color="green", icon="star", prefix="fa")
+            else:
+                icon = folium.DivIcon(
                     html=f'<div style="background:#fff;border:2px solid #111;border-radius:50%;'
                     f'width:22px;height:22px;text-align:center;font:bold 13px/18px sans-serif;">'
-                    f"{rank}</div>",
+                    f"{m.rank}</div>",
                     icon_size=(22, 22),
                     icon_anchor=(11, 11),
-                ),
-            ).add_to(fg)
+                )
+            folium.Marker([lat, lon], tooltip=m.label, icon=icon).add_to(fg)
     return fg
 
 

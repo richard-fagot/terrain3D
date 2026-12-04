@@ -7,9 +7,11 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any
 
+from vueterrain.credits import ALL_ATTRIBUTIONS, ATTRIBUTION_IGN
 from vueterrain.domain import Provenance, SceneObject, TerrainScene, Viewpoint
 
-DEFAULT_ATTRIBUTION = "© IGN – Licence Ouverte Etalab 2.0"
+DEFAULT_ATTRIBUTION = ATTRIBUTION_IGN
+MANDATORY_ATTRIBUTIONS = ALL_ATTRIBUTIONS  # les 4 mentions imposées (CLAUDE.md)
 FORMAT_VERSION = 1
 
 AXES_NOTE = (
@@ -29,14 +31,12 @@ def collect_provenance(scene: TerrainScene) -> list[Provenance]:
 
 
 def attributions(prov: Sequence[Provenance]) -> list[str]:
-    """Attributions « © … – licence » uniques, dans l'ordre d'apparition."""
-    seen: dict[str, None] = {}
+    """Les 4 mentions obligatoires, puis le détail des sources effectivement utilisées."""
+    seen: dict[str, None] = dict.fromkeys(MANDATORY_ATTRIBUTIONS)
     for p in prov:
         if p.attribution:
             has_lic = not p.license or p.license.lower() in p.attribution.lower()
             seen[p.attribution if has_lic else f"{p.attribution} – {p.license}"] = None
-    if not seen:
-        seen[DEFAULT_ATTRIBUTION] = None
     return list(seen)
 
 

@@ -56,14 +56,16 @@ Trois commandes, depuis un terminal :
 ```bash
 git clone https://github.com/richard-fagot/terrain3D.git && cd terrain3D
 uv sync
-uv run streamlit run src/vueterrain/app/main.py
+uv run vueterrain ui
 ```
 
 `uv sync` installe les dépendances dans `.venv/`. Pour accélérer les calculs avec numba
 (extra optionnel) : `uv sync --extra fast`.
 
-L'application doit être lancée **depuis la racine du dépôt** : Streamlit lit alors
-`.streamlit/config.toml`, qui désactive l'envoi de statistiques d'usage (ADR 0009). Si `uv`
+`vueterrain ui` fonctionne depuis n'importe quel répertoire : il passe à Streamlit les options
+qui désactivent l'envoi de statistiques d'usage et la recherche d'IP externe (ADR 0009). La
+commande `streamlit run` directe (variante « depuis la racine du dépôt ») ne lit
+`.streamlit/config.toml` que si elle est lancée à la racine. Si `uv`
 affiche un avertissement sur `UV_NATIVE_TLS`, faire `unset UV_NATIVE_TLS` (sans conséquence).
 
 ## Prérequis
@@ -79,6 +81,8 @@ affiche un avertissement sur `UV_NATIVE_TLS`, faire `unset UV_NATIVE_TLS` (sans 
 ## Interface web
 
 ```bash
+uv run vueterrain ui [--port N] [--headless]
+# variante, depuis la racine du dépôt uniquement (lit .streamlit/config.toml) :
 uv run streamlit run src/vueterrain/app/main.py
 ```
 
@@ -176,12 +180,17 @@ Les résultats s'affichent sous « Résultats » :
 - **panoramas** : « Avant (référence) », « Après (avec objets) », « Zoom sur le secteur d'intérêt »
   et, repliée, « Différence surlignée » (un menu « Point de vue » apparaît s'il y en a plusieurs) ;
 - **Métriques** : une ligne par objet et point de vue, et le score moyen pondéré ;
-- **Carte de chaleur** : meilleure position trouvée, et image dans un panneau repliable ;
+- **Carte de chaleur** : meilleure position **dans le secteur d'intérêt** (score validé), puis la
+  meilleure position globale avec la mention « hors secteur » si elle n'est pas dans le secteur, et
+  image dans un panneau repliable ;
 - **Téléchargements** : GLB, OBJ (zip), GeoTIFF (zip), `import_blender.py`, `rapport.html` et
-  `session.json`.
+  `session.json`. « Tout télécharger (zip) » ne contient que les fichiers produits par le dernier
+  passage (génération et analyse de la session courante), pas ceux d'analyses antérieures restées
+  dans le dossier de sortie partagé.
 
 La carte affiche les résultats : heatmap optionnelle (case « Afficher la heatmap sur la carte »,
-réglage d'opacité) et marqueurs 1 à 5 pour les meilleures positions.
+réglage d'opacité) et marqueurs 1 à 5 pour les meilleures positions ; la meilleure position du secteur d'intérêt a un
+marqueur vert distinct (étoile), sans doublon.
 
 ### Avertissement « sous la canopée »
 
@@ -212,6 +221,7 @@ uv run vueterrain <commande> --help
 | Commande | Rôle |
 |---|---|
 | `generate --out DIR` | Télécharge et génère le terrain (GLB, OBJ, GeoTIFF, `metadata.json`, script Blender) et écrit `session.json` dans DIR. Zone via `--bbox` ou `--session`. |
+| `ui [--port N] [--headless]` | Lance l'interface Streamlit depuis n'importe quel répertoire, télémétrie désactivée. |
 | `analyze --session FICHIER` | Analyse l'impact visuel des objets d'une session (horizon, panoramas, métriques, heatmap, rapport). |
 | `run --session FICHIER` | Enchaîne `generate` et `analyze` (la scène reste en mémoire entre les deux). |
 | `session new --out FICHIER` | Crée un fichier de session à partir des options de zone, de points de vue et d'objets. |
@@ -344,8 +354,12 @@ Le dossier d'export (`export_all`) contient :
 | `mnt.tif` | MNT sol nu, GeoTIFF float32 EPSG:2154, altitudes NGF-IGN69. |
 | `mns.tif` | MNS (surface, sursol inclus), même format. |
 | `ortho.tif` | Orthophoto RGB, avec canal alpha si des pixels sont vides. |
-| `metadata.json` | Repère (origine L93), attributions, licences, provenance des couches, statistiques du maillage, points de vue, objets, fichiers produits. |
+| `metadata.json` | Repère (origine L93), attributions (les 4 mentions obligatoires puis le détail des sources utilisées ; idem dans les extras du GLB et la balise `ATTRIBUTION` des GeoTIFF), licences, provenance des couches, statistiques du maillage, points de vue, objets, fichiers produits. |
 | `import_blender.py` | Script autonome d'import dans Blender (`blender --python import_blender.py -- <dossier>`). |
+
+Sans point de vue, le maillage utilise le **centre de la bbox** comme zone pleine résolution
+(`near_radius`) ; `metadata.json` l'indique dans `mesh.full_resolution_points` et
+`mesh.full_resolution_xy`.
 
 Le dossier d'analyse (`run_analysis`) contient :
 
@@ -571,6 +585,9 @@ Les scripts du dossier `scripts/` :
 - [0006](docs/adr/0006-portee-relief-lointain.md) : portée et résolution du relief lointain.
 - [0007](docs/adr/0007-maillage-adaptatif-et-exports.md) : maillage adaptatif et exports.
 - [0008](docs/adr/0008-controle-maillage-et-acceptation.md) : contrôle exact du maillage et critère de précision.
+- [0009](docs/adr/0009-hotes-navigateur-et-telemetrie.md) : hôtes côté navigateur, télémétrie Streamlit
+  désactivée et sous-commande `vueterrain ui`.
+- [0010](docs/adr/0010-cache-de-scene.md) : cache de scène.
 
 ### Agents
 
@@ -580,8 +597,7 @@ Le projet a été construit avec des sous-agents décrits dans `.claude/agents/`
 
 ## Licences et attributions
 
-- **Code** : licence MIT, déclarée dans `pyproject.toml`. Le dépôt ne contient pas encore de
-  fichier `LICENSE` à la racine.
+- **Code** : licence MIT (fichier [`LICENSE`](LICENSE), déclarée aussi dans `pyproject.toml`).
 - **Données** : elles restent sous les licences de leurs producteurs. Les attributions
   obligatoires, affichées dans l'interface et écrites dans les métadonnées d'export, sont :
   - © IGN – Licence Ouverte Etalab 2.0 (LiDAR HD, RGE ALTI, BD ORTHO, Plan IGN) ;

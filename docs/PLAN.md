@@ -10,9 +10,9 @@ Légende statut : ⬜ à faire · 🟡 en cours · ✅ terminé (gate passé) ·
 | 2b | Acquisition complète (cache, replis, trous) | acquisition-dev | `acquisition/` + tests | zone test téléchargée, trous détectés, cache efficace | ✅ |
 | 3 | Terrain 3D texturé + exports | terrain-dev | `terrain/`, `export/`, script Blender | GLB ouvert par Blender ET F3D (capture CLI) | ✅ |
 | 4 | Horizon lointain + rendu réel + métriques + heatmap | viewshed-architect | panorama réel, CSV horizon, heatmap | panorama réel produit, horizon cohérent (Panoramax si dispo) | ✅ |
-| 5 | UI Streamlit + CLI | ui-dev | `app/`, `cli.py` | parcours complet sans code | ✅ (gate validé, corrections des points importants en cours) |
-| 6 | Documentation et attributions | docs-writer | README, guide, attributions | README installation en 3 commandes | ✅ (2e passe faite ; validation finale en phase 7) |
-| 7 | Revue finale | reviewer | rapport de revue | aucun point bloquant | ⬜ |
+| 5 | UI Streamlit + CLI | ui-dev | `app/`, `cli.py` | parcours complet sans code | ✅ |
+| 6 | Documentation et attributions | docs-writer | README, guide, attributions | README installation en 3 commandes | ✅ |
+| 7 | Revue finale | reviewer | rapport de revue | aucun point bloquant | ✅ |
 
 Après chaque phase : test-runner → reviewer → corrections → mise à jour de ce fichier et de CLAUDE.md.
 
@@ -61,7 +61,17 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
   complète, rafraîchissement de la carte après analyse, téléchargement zip, appel
   checkip.amazonaws.com de Streamlit à supprimer (ADR 0009), mineurs UI/CLI.
 
+- Corrections du gate 5 faites (ADR 0010, checkip supprimé) ; tests réseau 15/15.
+- Phase 7 : revue finale validée, §7.1–7.6 conformes avec preuves exécutées (4 clics jusqu'au
+  GLB ; altimétrie écart max 4,9 mm sur 20 points vs service IGN ; Valier/Estats/Montcalm/
+  Maubermé à ≤ 0,04° d'un calcul indépendant ; abri 8,3 → 0 dans le secteur ; hôtes conformes).
+  Corrections : meilleure position du secteur mise en avant (UI/CLI), commande `vueterrain ui`
+  (config forcée quel que soit le dossier), centre de bbox à pleine résolution sans point de vue,
+  zip limité au dernier passage, 4 attributions dans tous les exports, LICENSE MIT. 246 tests.
+
 ## Dette reportée (mineurs de revue)
+- Phase 7 : bande de texture de 0,3 m étirée au bord ouest (emprise maillage > ortho) ; liste
+  « Carte de chaleur pour l'objet » qui ne s'ouvre parfois qu'au second clic (réexécution).
 - Phase 2b (acquisition-dev) : règle nodata différenciée (LiDAR natif : égalité exacte -9999, pas de
   seuil -10 m ; RGE ALTI : seuil + dilatation ceil(rés. source / rés. demandée), rés. source via le
   WFS qualité) et ADR 0002 corrigée en conséquence ; TileMatrixSet `PM_0_19` lu des capacités ;

@@ -21,8 +21,8 @@ réseau du code Python. L'interface Streamlit ajoute deux sources d'appels côt�
   sont listés dans la documentation comme hôtes « navigateur ». Le test des hôtes (§7.5) porte sur
   le code Python ; les CDN sont hors de son périmètre mais documentés ici.
 - Télémétrie : désactivée par `.streamlit/config.toml` (`browser.gatherUsageStats = false`).
-  L'application doit être lancée depuis la racine du dépôt (commande documentée) pour que ce
-  fichier soit lu.
+  Ce fichier n'est lu que depuis la racine du dépôt ; la commande recommandée est donc
+  `vueterrain ui` (voir l'addendum « Sous-commande `vueterrain ui` »).
 
 ## Conséquences
 - Hors ligne, la carte ne s'affiche pas (les CDN sont nécessaires) ; la CLI reste utilisable.
@@ -39,3 +39,13 @@ Vérification : lancement headless (`--server.port 8601`) avec `net_util._make_b
 espionné : aucun appel (contre deux appels, HTTP puis HTTPS, sans ce réglage) ; page et
 `/_stcore/health` répondent en local. Pour accéder depuis une autre machine, passer
 `--browser.serverAddress <hôte>` (l'IP externe n'est alors toujours pas interrogée).
+
+## Addendum — sous-commande `vueterrain ui` (revue finale)
+Lancé hors de la racine du dépôt, `streamlit run` ne lit pas `.streamlit/config.toml` : la
+télémétrie (`data.streamlit.io`) et la recherche d'IP externe (`checkip.amazonaws.com`) étaient
+actives. Décision : `vueterrain ui [--port N] [--headless]` exécute
+`sys.executable -m streamlit run <chemin absolu de app/main.py> --browser.gatherUsageStats false
+--browser.serverAddress localhost` (+ `--server.port`, `--server.headless true` si demandés), quel
+que soit le répertoire courant. C'est la commande recommandée ; `streamlit run` direct reste
+possible depuis la racine. Vérification : lancement depuis un répertoire tiers, sortie sans
+« Collecting usage statistics » ni « Did not auto detect external IP », `/_stcore/health` = ok.

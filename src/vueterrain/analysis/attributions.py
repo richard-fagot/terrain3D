@@ -4,19 +4,25 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
-from vueterrain.domain import Provenance, Raster, TerrainScene
-
-ATTRIBUTION_IGN = "© IGN – Licence Ouverte Etalab 2.0"
-ATTRIBUTION_OSM = "© contributeurs OpenStreetMap"
-ATTRIBUTION_PANORAMAX = "Panoramax – CC-BY-SA 4.0"
-ATTRIBUTION_COPERNICUS = "Copernicus DEM © DLR/Airbus"
-
-ALL_ATTRIBUTIONS: tuple[str, ...] = (
+from vueterrain.credits import (
+    ALL_ATTRIBUTIONS,
+    ATTRIBUTION_COPERNICUS,
     ATTRIBUTION_IGN,
     ATTRIBUTION_OSM,
     ATTRIBUTION_PANORAMAX,
-    ATTRIBUTION_COPERNICUS,
 )
+from vueterrain.domain import Provenance, Raster, TerrainScene
+
+__all__ = [
+    "ALL_ATTRIBUTIONS",
+    "ATTRIBUTION_COPERNICUS",
+    "ATTRIBUTION_IGN",
+    "ATTRIBUTION_OSM",
+    "ATTRIBUTION_PANORAMAX",
+    "LICENSE_URLS",
+    "attributions_for",
+    "scene_provenance",
+]
 
 LICENSE_URLS = {
     ATTRIBUTION_IGN: "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",

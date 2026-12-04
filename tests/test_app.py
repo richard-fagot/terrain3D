@@ -337,3 +337,45 @@ def test_heatmap_on_map_after_analysis_and_all_downloads(
         "Télécharger import_blender.py",
     ):
         assert want in labels, want
+
+
+def test_heatmap_summary_and_markers_prefer_best_in_sector(
+    fake: FakeAcquire, fmap: FakeFolium, tmp_path: Path
+) -> None:
+    from vueterrain.domain import CandidatePosition
+
+    at = new_app(tmp_path)
+    apply_bbox(at, BBOX_100)
+    at.radio(key="mode").set_value("Point de vue").run()
+    at.number_input(key="vp_x").set_value(550050.0)
+    at.number_input(key="vp_y").set_value(6237750.0)
+    at.button(key="btn_add_vp").click().run()
+    at.radio(key="mode").set_value("Objet").run()
+    at.number_input(key="obj_x").set_value(550050.0)
+    at.number_input(key="obj_y").set_value(6237722.0)
+    at.button(key="btn_add_obj").click().run()
+    at.button(key="btn_generate").click().run()
+    at.selectbox(key="heatmap_obj").set_value("abri_jardin")
+    at.button(key="btn_analyze").click().run()
+    ana = at.session_state["ana"]
+    ana.heatmap.best = [
+        CandidatePosition(550010.0, 6237710.0, 5.0, 5.0, in_sector=False),
+        CandidatePosition(550020.0, 6237720.0, 6.0, 6.0, in_sector=False),
+        CandidatePosition(550030.0, 6237730.0, 25.0, 25.0, in_sector=True),
+    ]
+    ana.heatmap_initial_score = 40.0
+    at.run()
+    info = " ".join(i.value for i in at.info)
+    assert "meilleure position dans le secteur d'intérêt" in info and "25.0" in info
+    assert "hors secteur" in info and "5.0" in info
+
+    tips = [
+        t.text
+        for c in fmap.fg._children.values()
+        if type(c).__name__ == "Marker"
+        for t in c._children.values()
+        if type(t).__name__ == "Tooltip" and "score" in t.text
+    ]
+    assert len(tips) == 3
+    assert sum("Meilleure dans le secteur" in t for t in tips) == 1
+    assert sum("hors secteur" in t for t in tips) == 2

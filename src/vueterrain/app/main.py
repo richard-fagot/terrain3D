@@ -586,7 +586,7 @@ def download_buttons(prefix: str) -> None:
     if out_dir is not None and Path(out_dir).is_dir():
         ck_all = (ss.gen_key, "all", ss.ana_key)
         if ck_all not in ss.zip_cache:
-            ss.zip_cache[ck_all] = pl.zip_output_dir(out_dir)
+            ss.zip_cache[ck_all] = pl.zip_output_dir(out_dir, only=pl.produced_paths(gen, ana))
         put(
             "Tout télécharger (zip)",
             ss.zip_cache[ck_all],
@@ -762,13 +762,8 @@ def render_results() -> None:
             st.caption(f"Score moyen pondéré de {o.id} : {res.weighted_score(o.id):.1f} / 100")
         if res.heatmap is not None:
             init = res.heatmap_initial_score
-            best = res.heatmap.best[0] if res.heatmap.best else None
-            if best is not None and init is not None:
-                bs = best.validated_score if best.validated_score is not None else best.score
-                st.info(
-                    f"Carte de chaleur : position initiale {init:.1f}, meilleure position "
-                    f"({best.x:.0f}, {best.y:.0f}) : {bs:.1f}. Plus bas = moins gênant."
-                )
+            if res.heatmap.best and init is not None:
+                st.info("Carte de chaleur : " + pl.heatmap_summary(res.heatmap.best, init))
             hp = res.files.get(f"heatmap_png:{res.heatmap.object_id}")
             if hp is not None:
                 with st.expander("Carte de chaleur (image)"):

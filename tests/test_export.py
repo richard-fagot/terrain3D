@@ -287,3 +287,42 @@ def test_viewpoint_surface_above_eye_is_reported(tmp_path) -> None:  # type: ign
     vp = json.loads(files["metadata.json"].read_text())["viewpoints"][0]
     assert vp["dsm_minus_dtm_m"] > 3.0 > vp["eye_height"]
     assert "[import_blender] ATTENTION" in files["import_blender.py"].read_text()
+
+
+MANDATORY = (
+    "© IGN – Licence Ouverte Etalab 2.0",
+    "© contributeurs OpenStreetMap",
+    "Panoramax – CC-BY-SA 4.0",
+    "Copernicus DEM © DLR/Airbus",
+)
+
+
+def test_four_mandatory_attributions_in_every_export(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from vueterrain.export.metadata import MANDATORY_ATTRIBUTIONS
+
+    assert tuple(MANDATORY_ATTRIBUTIONS) == MANDATORY
+    _sc, files = _export(tmp_path, with_ply=True)
+    meta = json.loads(files["metadata.json"].read_text())
+    for a in MANDATORY:
+        assert a in meta["attributions"], a
+    glb_attr = trimesh.load(files["terrain.glb"], force="scene").metadata["vueterrain"][
+        "attributions"
+    ]
+    for a in MANDATORY:
+        assert a in glb_attr, a
+    with rasterio.open(files["mnt.tif"]) as ds:
+        tag = ds.tags()["ATTRIBUTION"]
+    for a in MANDATORY:
+        assert a in tag, a
+
+
+def test_no_viewpoint_uses_bbox_center_as_full_resolution(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    sc = make_scene(canopy=True)
+    cx, cy = (sc.bbox.xmin + sc.bbox.xmax) / 2, (sc.bbox.ymin + sc.bbox.ymax) / 2
+    files = export_all(
+        sc, tmp_path, [], [], near_radius=30.0, max_error=0.4, full_resolution_xy=[(cx, cy)]
+    )
+    meta = json.loads(files["metadata.json"].read_text())
+    assert meta["mesh"]["full_resolution_points"] == "bbox_center (aucun point de vue)"
+    assert meta["mesh"]["max_error_near_m"] is not None
+    assert meta["mesh"]["full_resolution_xy"] == [[cx, cy]]

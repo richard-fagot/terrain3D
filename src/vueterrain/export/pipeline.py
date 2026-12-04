@@ -35,12 +35,15 @@ def export_all(
     texture_max_size: int = 8192,
     jpeg_quality: int = 90,
     with_ply: bool = False,
+    full_resolution_xy: Sequence[tuple[float, float]] | None = None,
 ) -> dict[str, Path]:
     """Écrit dans `out_dir` : terrain.glb/.obj/.mtl/.jpg, mnt/mns/ortho.tif, metadata.json,
     import_blender.py (+ terrain.ply si `with_ply`, scene_objets.glb si `objects`).
 
     Retourne {nom de fichier: chemin}. Les points de vue sans `ground_z` sont posés sur le MNT,
     les objets sans `base_z` aussi (minimum du MNT sur l'emprise).
+    `full_resolution_xy` : points de pleine résolution utilisés seulement si aucun point de vue
+    n'est donné (le pipeline passe le centre de la bbox) ; consigné dans `mesh` (metadata.json).
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -56,6 +59,13 @@ def export_all(
     ]
     objs = [place_on_terrain(o, scene.dtm) for o in objects]
     vp_xy = [(v.x, v.y) for v in vps]
+    fallback_note: dict[str, Any] = {}
+    if not vp_xy and full_resolution_xy:
+        vp_xy = [(float(x), float(y)) for x, y in full_resolution_xy]
+        fallback_note = {
+            "full_resolution_points": "bbox_center (aucun point de vue)",
+            "full_resolution_xy": [list(p) for p in vp_xy],
+        }
 
     step("maillage", 0.0)
     tt = build_textured_terrain(
@@ -74,6 +84,7 @@ def export_all(
         **tt.mesh.stats,
         **err,
         "surface": "dsm",
+        **fallback_note,
         "texture_size_px": list(tt.texture.size) if tt.texture else [],
     }
     if tt.texture:

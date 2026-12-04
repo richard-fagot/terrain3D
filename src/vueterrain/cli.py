@@ -1,4 +1,4 @@
-"""CLI `vueterrain` : generate, analyze, run, session new|show.
+"""CLI `vueterrain` : generate, analyze, run, ui, session new|show.
 
 Tout passe par `vueterrain.pipeline` (même orchestration que l'application Streamlit).
 Progression sur stderr, résultats (chemins) sur stdout.
@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 from vueterrain import __version__
@@ -185,11 +187,9 @@ def _print_analysis(res: Any, already: Sequence[str] = ()) -> None:
             f"{m.solid_angle_sr:.4f} sr, paysage masqué {100 * m.landscape_masked_frac:.0f} %"
         )
     if res.heatmap is not None and res.heatmap.best:
-        b = res.heatmap.best[0]
-        sc = b.validated_score if b.validated_score is not None else b.score
         print(
-            f"  heatmap {res.heatmap.object_id} : meilleure position ({b.x:.1f}, {b.y:.1f}) "
-            f"score {sc:.1f} (position initiale : {res.heatmap_initial_score:.1f})"
+            f"  heatmap {res.heatmap.object_id} : "
+            + pl.heatmap_summary(res.heatmap.best, res.heatmap_initial_score)
         )
     if res.report:
         print(f"  rapport : {res.report}")
@@ -198,6 +198,34 @@ def _print_analysis(res: Any, already: Sequence[str] = ()) -> None:
     for w in dict.fromkeys([*res.warnings, *res.notes]):
         if w not in already:
             print(f"  avertissement : {w}", file=sys.stderr)
+
+
+def cmd_ui(args: argparse.Namespace) -> int:
+    """Lance l'interface Streamlit depuis n'importe quel répertoire.
+
+    Les options sont passées en ligne de commande car `.streamlit/config.toml` n'est lu que
+    depuis la racine du dépôt (télémétrie désactivée, ADR 0009).
+    """
+    main_py = Path(__file__).resolve().parent / "app" / "main.py"
+    cmd = [
+        sys.executable,
+        "-m",
+        "streamlit",
+        "run",
+        str(main_py),
+        "--browser.gatherUsageStats",
+        "false",
+        "--browser.serverAddress",
+        "localhost",
+    ]
+    if args.port is not None:
+        cmd += ["--server.port", str(args.port)]
+    if args.headless:
+        cmd += ["--server.headless", "true"]
+    try:
+        return int(subprocess.run(cmd, check=False).returncode)
+    except KeyboardInterrupt:
+        return 0
 
 
 def cmd_generate(args: argparse.Namespace) -> int:
@@ -368,6 +396,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--panoramax", action="store_true", help="contrôle par photo 360° Panoramax")
     _add_limits(r)
     r.set_defaults(func=cmd_run)
+
+    u = sub.add_parser("ui", help="lancer l'interface Streamlit (sans télémétrie)")
+    u.add_argument("--port", type=int, default=None, metavar="N", help="port du serveur")
+    u.add_argument("--headless", action="store_true", help="ne pas ouvrir le navigateur")
+    u.set_defaults(func=cmd_ui)
 
     s = sub.add_parser("session", help="créer ou afficher une session JSON")
     ssub = s.add_subparsers(dest="session_command", metavar="action", required=True)

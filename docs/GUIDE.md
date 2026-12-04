@@ -11,8 +11,11 @@ commande »).
 ```bash
 git clone https://github.com/richard-fagot/terrain3D.git && cd terrain3D
 uv sync
-uv run streamlit run src/vueterrain/app/main.py
+uv run vueterrain ui
 ```
+
+`vueterrain ui` marche depuis n'importe quel répertoire et désactive la télémétrie Streamlit.
+Variante, depuis la racine du dépôt uniquement : `uv run streamlit run src/vueterrain/app/main.py`.
 
 Aucune clé d'API ni compte n'est nécessaire. Le premier lancement télécharge les données (LiDAR HD,
 orthophoto, relief lointain) et les met en cache.

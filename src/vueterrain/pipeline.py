@@ -44,6 +44,7 @@ from vueterrain.domain import (
     DEFAULT_CRS,
     EYE_HEIGHT_SEATED,
     Bbox,
+    CandidatePosition,
     GeoTransform,
     ImpactParams,
     LocalFrame,
@@ -594,7 +595,12 @@ def generate_terrain(
 
     fn = export_fn or export_all
     near, err = mesh_settings(_session_bbox_l93(session), opt)
-    files = fn(scene, out, session.viewpoints, session.objects, cb, near_radius=near, max_error=err)
+    export_kw: dict[str, Any] = {"near_radius": near, "max_error": err}
+    if not session.viewpoints:
+        # sans point de vue : le centre de la bbox sert de zone pleine résolution (maillage)
+        b = _session_bbox_l93(session)
+        export_kw["full_resolution_xy"] = [((b.xmin + b.xmax) / 2, (b.ymin + b.ymax) / 2)]
+    files = fn(scene, out, session.viewpoints, session.objects, cb, **export_kw)
     for w in canopy_warnings(files, session.viewpoints):
         if w not in warnings:
             warnings.append(w)
@@ -749,9 +755,29 @@ ZIP_EXCLUDED_NAMES = (SCENE_CACHE_NAME, "scene_cache.pkl")
 ZIP_EXCLUDED_DIRS = ("uploads",)
 
 
-def zip_output_dir(out_dir: str | Path) -> bytes:
-    """Zip en mémoire du dossier de sortie, sans le cache de scène, les uploads ni les `.tmp`."""
+def produced_paths(gen: GenerationResult | None, ana: AnalysisResult | None) -> set[Path]:
+    """Fichiers produits par le dernier passage (generate + analyze) : à zipper seuls.
+
+    Le dossier de sortie est partagé : il peut contenir des fichiers d'analyses précédentes.
+    """
+    out: set[Path] = set()
+    if gen is not None:
+        out.update(Path(p) for p in gen.files.values())
+        out.add(Path(gen.out_dir) / SESSION_NAME)
+    if ana is not None:
+        out.update(Path(p) for p in ana.files.values())
+        if ana.report is not None:
+            out.add(Path(ana.report))
+    return out
+
+
+def zip_output_dir(out_dir: str | Path, only: Iterable[str | Path] | None = None) -> bytes:
+    """Zip en mémoire du dossier de sortie, sans le cache de scène, les uploads ni les `.tmp`.
+
+    `only` : si fourni, seuls ces fichiers (existants, sous `out_dir`) sont archivés.
+    """
     root = Path(out_dir)
+    keep = None if only is None else {Path(p).resolve() for p in only}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(root.rglob("*")):
@@ -761,10 +787,96 @@ def zip_output_dir(out_dir: str | Path) -> bytes:
                 or p.name in ZIP_EXCLUDED_NAMES
                 or p.suffix == ".tmp"
                 or rel.parts[0] in ZIP_EXCLUDED_DIRS
+                or (keep is not None and p.resolve() not in keep)
             ):
                 continue
             z.write(p, arcname=rel.as_posix())
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------------------------
+# Heatmap : recommandation (meilleure position dans le secteur d'intérêt)
+# ---------------------------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class HeatmapRecommendation:
+    """`overall` : meilleure position globale (best[0]) ; `sector` : meilleure DANS un secteur.
+
+    `HeatmapResult.best` = top N, puis (N+1-ième) la meilleure position `in_sector` si aucune
+    du top N n'y est : la première position `in_sector` de la liste est donc la meilleure du
+    secteur.
+    """
+
+    overall: CandidatePosition | None
+    sector: CandidatePosition | None
+
+    @property
+    def overall_out_of_sector(self) -> bool:
+        return self.overall is not None and self.overall.in_sector is False
+
+
+@dataclass(frozen=True, slots=True)
+class HeatmapMarker:
+    rank: int  # rang dans `best` (1 = meilleure globale)
+    candidate: CandidatePosition
+    is_sector_best: bool
+    label: str
+
+
+def candidate_score(c: CandidatePosition) -> float:
+    return c.validated_score if c.validated_score is not None else c.score
+
+
+def heatmap_recommendation(best: Sequence[CandidatePosition]) -> HeatmapRecommendation:
+    return HeatmapRecommendation(
+        best[0] if best else None, next((c for c in best if c.in_sector), None)
+    )
+
+
+def heatmap_summary(best: Sequence[CandidatePosition], initial: float | None) -> str:
+    """Synthèse : meilleure position du secteur d'abord, puis la globale si hors secteur."""
+    rec = heatmap_recommendation(best)
+    if rec.overall is None:
+        return ""
+    init = "" if initial is None else f"position initiale {initial:.1f}, "
+    parts = []
+    if rec.sector is not None:
+        c = rec.sector
+        parts.append(
+            f"meilleure position dans le secteur d'intérêt ({c.x:.0f}, {c.y:.0f}) : "
+            f"{candidate_score(c):.1f}"
+        )
+        if rec.overall is not rec.sector and rec.overall.in_sector is not True:
+            o = rec.overall
+            parts.append(
+                f"meilleure position globale ({o.x:.0f}, {o.y:.0f}) : {candidate_score(o):.1f} "
+                "(hors secteur)"
+            )
+    else:
+        o = rec.overall
+        flag = " (hors secteur)" if rec.overall_out_of_sector else ""
+        parts.append(
+            f"meilleure position globale ({o.x:.0f}, {o.y:.0f}) : {candidate_score(o):.1f}"
+            f"{flag} ; aucune position validée dans le secteur d'intérêt"
+        )
+    return init + " ; ".join(parts) + ". Plus bas = moins gênant."
+
+
+def heatmap_markers(best: Sequence[CandidatePosition], limit: int = 5) -> list[HeatmapMarker]:
+    """Marqueurs de carte sans doublon : top `limit` + la meilleure du secteur (distincte)."""
+    rec = heatmap_recommendation(best)
+    out: list[HeatmapMarker] = []
+    for rank, c in enumerate(best, 1):
+        is_best_sector = c is rec.sector
+        if rank > limit and not is_best_sector:
+            continue
+        sc = candidate_score(c)
+        if is_best_sector:
+            label = f"Meilleure dans le secteur (#{rank}) : score {sc:.1f} (plus bas = mieux)"
+        else:
+            tail = " – hors secteur" if c.in_sector is False else ""
+            label = f"#{rank} : score {sc:.1f}{tail} (plus bas = mieux)"
+        out.append(HeatmapMarker(rank, c, is_best_sector, label))
+    return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -871,6 +983,10 @@ __all__ = [
     "session_summary",
     "surface_limit_message",
     "unique_id",
+    "produced_paths",
     "zip_files",
     "zip_output_dir",
+    "heatmap_markers",
+    "heatmap_recommendation",
+    "heatmap_summary",
 ]

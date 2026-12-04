@@ -210,3 +210,64 @@ def test_acquisition_failure_code(
     monkeypatch.setattr(pl, "acquire", boom)
     rc = cli.main(["generate", "--bbox", BBOX, "--out", str(tmp_path)])
     assert rc == cli.EXIT_ACQUISITION and "réseau absent" in capsys.readouterr().err
+
+
+def _fake_analysis_with_extra():  # type: ignore[no-untyped-def]
+    from types import SimpleNamespace
+
+    from vueterrain.domain import CandidatePosition
+
+    best = [
+        CandidatePosition(1.0, 2.0, 5.0, validated_score=5.0, in_sector=False),
+        CandidatePosition(3.0, 4.0, 20.0, validated_score=20.0, in_sector=True),
+    ]
+    hm = SimpleNamespace(object_id="abri", best=best)
+    return SimpleNamespace(
+        out_dir=Path("x"),
+        metrics=[],
+        heatmap=hm,
+        heatmap_initial_score=40.0,
+        report=None,
+        files={},
+        warnings=[],
+        notes=[],
+    )
+
+
+def test_analysis_output_highlights_best_in_sector(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cli._print_analysis(_fake_analysis_with_extra())
+    out = capsys.readouterr().out
+    assert "dans le secteur d'intérêt" in out and "(3, 4)" in out and "20.0" in out
+    assert "hors secteur" in out and "(1, 2)" in out
+
+
+def test_ui_command_builds_streamlit_invocation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import sys
+
+    calls: list[list[str]] = []
+
+    class R:
+        returncode = 0
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or R())
+    assert cli.main(["ui", "--port", "8620", "--headless"]) == 0
+    cmd = calls[0]
+    assert cmd[:4] == [sys.executable, "-m", "streamlit", "run"]
+    main_py = Path(cmd[4])
+    assert main_py.is_absolute() and main_py.name == "main.py" and main_py.parent.name == "app"
+    assert main_py.is_file()
+    for a, b in (
+        ("--server.port", "8620"),
+        ("--browser.gatherUsageStats", "false"),
+        ("--browser.serverAddress", "localhost"),
+        ("--server.headless", "true"),
+    ):
+        assert cmd[cmd.index(a) + 1] == b
+    calls.clear()
+    cli.main(["ui"])
+    assert "--server.port" not in calls[0] and "--server.headless" not in calls[0]

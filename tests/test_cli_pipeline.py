@@ -15,7 +15,14 @@ import pytest
 from tests.terrain_fixtures import make_scene
 from vueterrain import pipeline as pl
 from vueterrain.acquisition import AcquisitionResult
-from vueterrain.domain import Bbox, GeoTransform, Raster, Session, TerrainScene
+from vueterrain.domain import (
+    Bbox,
+    CandidatePosition,
+    GeoTransform,
+    Raster,
+    Session,
+    TerrainScene,
+)
 
 BBOX = Bbox(550000.0, 6237700.0, 550100.0, 6237800.0)
 
@@ -289,3 +296,76 @@ def test_generate_passes_mesh_settings_and_warns_under_canopy(tmp_path: Path) ->
     gen = pl.generate_terrain(s, tmp_path, acquire_fn=fake, export_fn=fake_export)
     assert seen == {"near_radius": 60.0, "max_error": 0.5}
     assert any("canopée" in w for w in gen.warnings)
+
+
+def test_generate_without_viewpoint_passes_bbox_center_as_full_resolution(tmp_path: Path) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_export(scene, out, vps, objs, progress=None, **kw):  # type: ignore[no-untyped-def]
+        seen.update(kw)
+        return {"terrain.glb": tmp_path / "terrain.glb"}
+
+    def fake(bbox, vps=(), far=0.0, progress=None, **kw):  # type: ignore[no-untyped-def]
+        return AcquisitionResult(make_scene(100.0), [], {}, set())
+
+    pl.generate_terrain(Session(bbox=BBOX), tmp_path, acquire_fn=fake, export_fn=fake_export)
+    assert seen["full_resolution_xy"] == [
+        ((BBOX.xmin + BBOX.xmax) / 2, (BBOX.ymin + BBOX.ymax) / 2)
+    ]
+
+
+def test_zip_output_dir_only_listed_files(tmp_path: Path) -> None:
+    (tmp_path / "new.png").write_bytes(b"x")
+    (tmp_path / "old.png").write_bytes(b"x")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "new2.csv").write_bytes(b"x")
+    only = [tmp_path / "new.png", tmp_path / "sub" / "new2.csv", tmp_path / "absent.txt"]
+    names = zipfile.ZipFile(io.BytesIO(pl.zip_output_dir(tmp_path, only=only))).namelist()
+    assert sorted(names) == ["new.png", "sub/new2.csv"]
+
+
+def test_produced_paths_collects_generation_and_analysis(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    gen = SimpleNamespace(files={"a": tmp_path / "a"}, out_dir=tmp_path)
+    ana = SimpleNamespace(files={"b": tmp_path / "b"}, report=tmp_path / "r.html", out_dir=tmp_path)
+    got = pl.produced_paths(gen, ana)  # type: ignore[arg-type]
+    assert tmp_path / "a" in got and tmp_path / "b" in got and tmp_path / "r.html" in got
+    assert tmp_path / "session.json" in got
+    assert pl.produced_paths(None, None) == set()
+
+
+def _cand(x: float, y: float, score: float, in_sector: bool | None) -> CandidatePosition:
+    return CandidatePosition(x, y, score, validated_score=score, in_sector=in_sector)
+
+
+def test_heatmap_recommendation_prefers_in_sector_with_extra() -> None:
+    best = [_cand(1, 1, 5.0, False), _cand(2, 2, 6.0, False), _cand(3, 3, 20.0, True)]
+    rec = pl.heatmap_recommendation(best)
+    assert rec.sector is best[2] and rec.overall is best[0]
+    assert rec.overall_out_of_sector
+    text = pl.heatmap_summary(best, 30.0)
+    assert "dans le secteur d'intérêt" in text and "hors secteur" in text
+    assert "20.0" in text and "5.0" in text and "30.0" in text
+    marks = pl.heatmap_markers(best)
+    assert [(m.rank, m.is_sector_best) for m in marks] == [(1, False), (2, False), (3, True)]
+    assert [m.label for m in marks][2].startswith("Meilleure dans le secteur")
+    assert "hors secteur" in marks[0].label
+
+
+def test_heatmap_recommendation_no_duplicates_when_best_is_in_sector() -> None:
+    best = [_cand(1, 1, 5.0, True), _cand(2, 2, 6.0, True)]
+    rec = pl.heatmap_recommendation(best)
+    assert rec.sector is best[0] and rec.overall is best[0] and not rec.overall_out_of_sector
+    assert "hors secteur" not in pl.heatmap_summary(best, 30.0)
+    marks = pl.heatmap_markers(best)
+    assert [(m.rank, m.is_sector_best) for m in marks] == [(1, True), (2, False)]
+    xy = [(m.candidate.x, m.candidate.y) for m in marks]
+    assert len(xy) == len(set(xy))
+
+
+def test_heatmap_recommendation_none_in_sector() -> None:
+    best = [_cand(1, 1, 5.0, False)]
+    rec = pl.heatmap_recommendation(best)
+    assert rec.sector is None and rec.overall_out_of_sector
+    assert "aucune" in pl.heatmap_summary(best, 30.0).lower()

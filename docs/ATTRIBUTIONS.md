@@ -114,5 +114,6 @@ de l'interface ne s'affiche pas.
 
 La télémétrie de Streamlit (`data.streamlit.io`) est **désactivée** : `.streamlit/config.toml`
 contient `browser.gatherUsageStats = false`. Ce réglage n'est pris en compte que si l'application
-est lancée depuis la racine du dépôt (`uv run streamlit run src/vueterrain/app/main.py`). Voir
+est lancée depuis la racine du dépôt ; la commande recommandée `uv run vueterrain ui` passe ces
+options explicitement, quel que soit le répertoire courant. Voir
 l'ADR 0009.

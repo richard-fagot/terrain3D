@@ -10,6 +10,7 @@ import rasterio
 from rasterio.crs import CRS
 from rasterio.transform import Affine
 
+from vueterrain.credits import ALL_ATTRIBUTIONS
 from vueterrain.domain import Provenance, Raster
 
 VERTICAL_DATUM = "NGF-IGN69 (altitudes en m)"
@@ -18,10 +19,13 @@ VERTICAL_DATUM = "NGF-IGN69 (altitudes en m)"
 def provenance_tags(prov: tuple[Provenance, ...]) -> dict[str, str]:
     """Balises GeoTIFF (SOURCE, LAYER, ATTRIBUTION, LICENSE…) dérivées de la provenance."""
     tags: dict[str, str] = {}
+    # les 4 mentions obligatoires d'abord, puis le détail des sources effectivement utilisées
+    tags["ATTRIBUTION"] = " | ".join(
+        dict.fromkeys([*ALL_ATTRIBUTIONS, *(p.attribution for p in prov if p.attribution)])
+    )
     if prov:
         tags["SOURCE"] = " | ".join(dict.fromkeys(p.source for p in prov))
         tags["LAYER"] = " | ".join(dict.fromkeys(p.layer for p in prov))
-        tags["ATTRIBUTION"] = " | ".join(dict.fromkeys(p.attribution for p in prov))
         tags["LICENSE"] = " | ".join(dict.fromkeys(p.license for p in prov))
         tags["RESOLUTION_M"] = ", ".join(f"{p.resolution:g}" for p in prov)
         tags["FALLBACK_USED"] = str(any(p.fallback_used for p in prov)).lower()
