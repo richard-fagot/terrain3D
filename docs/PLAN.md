@@ -5,8 +5,8 @@ Légende statut : ⬜ à faire · 🟡 en cours · ✅ terminé (gate passé) ·
 | Phase | Objectif | Agent(s) | Livrables | Critère de sortie (gate) | Statut |
 |---|---|---|---|---|---|
 | 0 | Squelette uv, conventions, `domain/`, CI locale | orchestrateur | `pyproject.toml`, `CLAUDE.md`, `domain/*`, ADR 0001, agents | pytest/ruff/mypy verts, interfaces relues | ✅ |
-| 1 | Reconnaissance des sources réelles | geodata-scout | `data/sources.json`, ADR 0002, 1 tuile/couche | sources.json + ADR + tuiles téléchargées | 🟡 |
-| 2a | Moteur panorama + tests analytiques (synthétique) | viewshed-architect | `horizon/`, `viewshed/` (rendu, métriques), ADR moteur + score | 4 tests de référence §4 verts | 🟡 |
+| 1 | Reconnaissance des sources réelles | geodata-scout | `data/sources.json`, ADR 0002, 1 tuile/couche | sources.json + ADR + tuiles téléchargées | 🟡 (gate 1 refusé, corrections en cours) |
+| 2a | Moteur panorama + tests analytiques (synthétique) | viewshed-architect | `horizon/`, `viewshed/` (rendu, métriques), ADR moteur + score | 4 tests de référence §4 verts | ✅ |
 | 2b | Acquisition complète (cache, replis, trous) | acquisition-dev | `acquisition/` + tests | zone test téléchargée, trous détectés, cache efficace | ⬜ |
 | 3 | Terrain 3D texturé + exports | terrain-dev | `terrain/`, `export/`, script Blender | GLB ouvert par Blender ET F3D (capture CLI) | ⬜ |
 | 4 | Horizon lointain + rendu réel + métriques + heatmap | viewshed-architect | panorama réel, CSV horizon, heatmap | panorama réel produit, horizon cohérent (Panoramax si dispo) | ⬜ |
@@ -19,3 +19,17 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
 ## Journal
 - Phase 0 : environnement cloud `terrain3d` créé (accès data.geopf.fr, Panoramax, Copernicus, OSM).
   Bbox test fixée (CLAUDE.md). 7 tests domaine verts.
+- Phase 1 : gate refusé (faux nodata interpolés par le WMS, CRS GeoTIFF non reconnu, dalle
+  Copernicus fausse à l'ouest, découverte partiellement en dur, échantillons hors grille native).
+  Renvoyé au geodata-scout.
+- Phase 2a : gate validé (reviewer : 0 bloquant, 0 important). Moteur = lancer de rayons numpy
+  (ADR 0003, pyvista hors écran indisponible dans le conteneur), score (ADR 0004).
+  Domaine : `ImpactParams.horizon_saturation_deg` + validation, `min_distance_m: ArrayLike`,
+  `PanoramaRenderer.composite_objects`.
+
+## Dette reportée (mineurs de revue)
+- Phase 4 (viewshed-architect) : resserrer la tolérance du test cône (0,025°) et ajouter une
+  assertion ±0,15° sur l'emprise ; départager les ex æquo du top 5 de la heatmap ; exclusion
+  sursol sur toute l'emprise (pas 9 points) ; garde-fou de benchmark plus serré + terrain précisé
+  dans l'ADR 0003 ; avertir si point de vue hors grille ; attributions dans CSV/PNG d'horizon ;
+  trancher `ImpactParams.sector_falloff_deg` (défaut UI des secteurs).

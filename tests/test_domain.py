@@ -108,3 +108,12 @@ def test_session_json_roundtrip():
     )
     s2 = Session.from_dict(json.loads(json.dumps(s.to_dict())))
     assert s2.to_dict() == s.to_dict()
+
+
+def test_impact_params_validation():
+    from vueterrain.domain import ImpactParams
+
+    with pytest.raises(ValueError):
+        ImpactParams(horizon_saturation_deg=0)
+    with pytest.raises(ValueError):
+        ImpactParams(w_landscape=0, w_horizon=0, w_solid_angle=0)

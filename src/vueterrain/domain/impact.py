@@ -46,6 +46,14 @@ class ImpactParams:
     # Longueur de ligne d'horizon masquée (°, pondérée secteur) qui donne la composante = 1.
     horizon_saturation_deg: float = 10.0
 
+    def __post_init__(self) -> None:
+        if self.solid_angle_saturation_sr <= 0 or self.horizon_saturation_deg <= 0:
+            raise ValueError("Les saturations du score doivent être > 0")
+        if min(self.w_landscape, self.w_horizon, self.w_solid_angle) < 0:
+            raise ValueError("Les poids du score doivent être >= 0")
+        if self.w_landscape + self.w_horizon + self.w_solid_angle <= 0:
+            raise ValueError("La somme des poids du score doit être > 0")
+
 
 @dataclass(frozen=True, slots=True)
 class ObjectMetrics:

@@ -28,8 +28,7 @@ Trois grandeurs **absolues** pondérées secteur :
     score = 100 · (w_l·C_l + w_h·C_h + w_s·C_s) / (w_l + w_h + w_s)
 
 Défauts : w_l = 0,5, w_h = 0,3, w_s = 0,2, Ω_sat = 0,05 sr (≈ carré de 12,8°), H_sat = 10°
-(paramètre `horizon_saturation_deg` de `PanoramaImpactEvaluator`, faute de champ dans
-`ImpactParams`). Exemple : abri 3 × 2 m, 2 m de haut, face à 10 m sur un plan : Ω = 0,059 sr,
+(champ `ImpactParams.horizon_saturation_deg`). Exemple : abri 3 × 2 m, 2 m de haut, face à 10 m sur un plan : Ω = 0,059 sr,
 paysage masqué 0,029 sr, horizon 17° → score 79.
 
 ## Justification

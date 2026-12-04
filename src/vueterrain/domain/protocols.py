@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Protocol, runtime_checkable
 
+from numpy.typing import ArrayLike
+
 from vueterrain.domain.geometry import Bbox
 from vueterrain.domain.impact import (
     HeatmapResult,
@@ -51,9 +53,9 @@ class HorizonComputer(Protocol):
         viewpoint: Viewpoint,
         az_step_deg: float = 0.1,
         max_distance_m: float = 50_000.0,
-        min_distance_m: float = 0.0,
+        min_distance_m: ArrayLike = 0.0,
     ) -> HorizonProfile:
-        """`min_distance_m` : ignore la zone proche (déjà rendue finement par le panorama)."""
+        """`min_distance_m` (scalaire ou un par azimut) : ignore la zone proche déjà rendue."""
         ...
 
 
