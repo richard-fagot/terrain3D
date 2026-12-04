@@ -173,12 +173,16 @@ class RayMarchRenderer:
     def far_dems(
         self, scene: TerrainScene, far_dems: Sequence[Raster] | None = None
     ) -> list[Raster]:
-        """Cascade de DEM lointains (du plus fin au plus grossier)."""
+        """Cascade lointaine (du plus fin au plus grossier).
+
+        Défaut : `(*scene.mid_dems, scene.far_dem)` (ADR 0006) ; `far_dems` explicite sinon.
+        """
         if far_dems is not None:
-            dems = list(far_dems)
-        else:
-            dems = [scene.far_dem] if scene.far_dem is not None else []
-        return sorted(dems, key=lambda r: r.res)
+            return list(far_dems)
+        dems = list(scene.mid_dems)
+        if scene.far_dem is not None:
+            dems.append(scene.far_dem)
+        return dems
 
     def render_terrain(
         self,
@@ -474,6 +478,11 @@ class RayMarchRenderer:
             out[rr, cc] = rgb
         far = ids == SurfaceClass.FAR_HORIZON
         out[far] = CLASS_COLORS[SurfaceClass.FAR_HORIZON]
+        ortho_mean = None
+        if scene.ortho is not None and scene.ortho.data.ndim == 3:
+            ortho_mean = (
+                np.asarray(scene.ortho.data[..., :3], dtype=np.float64).reshape(-1, 3).mean(axis=0)
+            )
         for k, dem in enumerate(dems):
             m = far & (layer == k + 1)
             if not m.any():
@@ -482,7 +491,15 @@ class RayMarchRenderer:
             g = GridSampler(dem)
             z = np.nan_to_num(g.bilinear(x, y), nan=0.0)
             shade = np.nan_to_num(GridSampler(hillshade(dem, self.light)).nearest(x, y), nan=0.7)
-            out[rr, cc] = hypsometric(z) * (0.35 + 0.65 * shade)[:, None]
+            tint = hypsometric(z)
+            if ortho_mean is not None:
+                # Raccord scène / anneaux : près de la scène, teinte moyenne de l'ortho, puis
+                # transition vers l'hypsométrie entre 1 et 5 km
+                in_ortho = _sample_rgb_inside(scene.ortho, x, y) if scene.ortho else None
+                w = np.clip((hdist[rr, cc] - 1000.0) / 4000.0, 0.0, 1.0)[:, None]
+                near_tint = ortho_mean[None, :] if in_ortho is None else in_ortho
+                tint = (1 - w) * near_tint + w * tint
+            out[rr, cc] = tint * (0.35 + 0.65 * shade)[:, None]
         # Perspective aérienne : brume croissante, plafonnée pour garder le relief lointain
         d = np.where(np.isfinite(depth), depth, 0.0).astype(np.float64)
         haze = (HAZE_MAX * (1.0 - np.exp(-d / HAZE_DISTANCE_M)))[..., None]
@@ -509,6 +526,19 @@ def hypsometric(z: F64) -> F64:
         ]
     )
     return np.stack([np.interp(z, stops, cols[:, i]) for i in range(3)], axis=-1)
+
+
+def _sample_rgb_inside(ortho: Raster, x: F64, y: F64) -> F64 | None:
+    """Couleur de l'ortho là où elle existe, `None` si aucun point n'est dans l'emprise."""
+    r, c = ortho.transform.xy_to_rc(x, y)
+    rows, cols = ortho.shape
+    inside = (r >= -0.5) & (r <= rows - 0.5) & (c >= -0.5) & (c <= cols - 0.5)
+    if not inside.any():
+        return None
+    mean = np.asarray(ortho.data[..., :3], dtype=np.float64).reshape(-1, 3).mean(axis=0)
+    rgb = np.broadcast_to(mean, (x.size, 3)).copy()
+    rgb[inside] = np.asarray(_sample_rgb(ortho, x[inside], y[inside]), dtype=np.float64)
+    return rgb
 
 
 def _sample_rgb(ortho: Raster, x: F64, y: F64) -> F64 | None:

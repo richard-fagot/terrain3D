@@ -82,7 +82,7 @@ class ProjectionHeatmapComputer:
         renderer: RayMarchRenderer | None = None,
         evaluator: PanoramaImpactEvaluator | None = None,
         n_validate: int = 5,
-        min_separation_m: float | None = None,
+        min_separation_m: float | None = 10.0,
         viewpoint_clearance_m: float = 1.0,
         above_ground_threshold_m: float = ABOVE_GROUND_THRESHOLD_M,
         chunk_pixels: int = 4_000_000,
@@ -352,11 +352,15 @@ class ProjectionHeatmapComputer:
         scores: F64,
         margin: F64 | None = None,
     ) -> list[CandidatePosition]:
-        """Rendu exact des `n_validate` meilleures positions, espacées de `min_separation_m`.
+        """Rendu exact des `n_validate` meilleures positions, espacées de `min_separation_m`
+        (défaut 10 m ; None = 2 × rayon circonscrit).
 
         Classement : score estimé (arrondi à `tie_resolution` point), puis marge d'occlusion
         décroissante (le mieux caché d'abord), puis distance moyenne pondérée aux points de
         vue décroissante (plus loin = moins sensible aux erreurs de MNS).
+
+        Si aucune des positions retenues n'est dans un secteur d'intérêt (`in_sector`), la
+        meilleure position DANS un secteur est ajoutée en dernier (liste de N + 1 éléments).
         """
         if x.size == 0 or self.n_validate <= 0:
             return []
@@ -367,6 +371,7 @@ class ProjectionHeatmapComputer:
         wsum = float(sum(v.weight for v in vps))
         dist = sum(v.weight * np.hypot(x - v.x, y - v.y) for v in vps) / wsum
         mg = np.zeros_like(scores) if margin is None else margin
+        sector = in_sector_xy(x, y, vps)
         key_score = np.round(scores / self.tie_resolution)
         order = np.lexsort((-np.asarray(dist), -mg, key_score))
         picked: list[int] = []
@@ -375,19 +380,50 @@ class ProjectionHeatmapComputer:
                 picked.append(int(i))
                 if len(picked) >= self.n_validate:
                     break
-        out: list[tuple[float, int, CandidatePosition]] = []
-        for rank, i in enumerate(picked):
+        extra: int | None = None
+        if not any(sector[i] for i in picked):
+            extra = next((int(i) for i in order if sector[i]), None)
+
+        def validate(i: int) -> CandidatePosition:
             obj = template.moved_to(float(x[i]), float(y[i]), base_z=float(base_z[i]))
             total = 0.0
             for v, ref in zip(vps, references, strict=True):
                 buf = self.renderer.composite_objects(ref, scene, v, [obj], with_color=False)
                 m = self.evaluator.evaluate(ref, buf, [obj], v, params)[0]
                 total += v.weight * m.score
-            val = total / wsum
-            cp = CandidatePosition(float(x[i]), float(y[i]), float(scores[i]), val)
-            out.append((round(val / self.tie_resolution), rank, cp))
+            return CandidatePosition(
+                float(x[i]),
+                float(y[i]),
+                float(scores[i]),
+                total / wsum,
+                occlusion_margin_deg=float(mg[i]) if margin is not None else None,
+                in_sector=bool(sector[i]),
+            )
+
+        out: list[tuple[float, int, CandidatePosition]] = []
+        for rank, i in enumerate(picked):
+            cp = validate(i)
+            assert cp.validated_score is not None
+            out.append((round(cp.validated_score / self.tie_resolution), rank, cp))
         out.sort(key=lambda t: (t[0], t[1]))  # ex æquo validés : ordre de pré-classement
-        return [t[2] for t in out]
+        best = [t[2] for t in out]
+        if extra is not None:
+            best.append(validate(extra))
+        return best
+
+
+def in_sector_xy(x: F64, y: F64, viewpoints: Sequence[Viewpoint]) -> NDArray[np.bool_]:
+    """Position dans un secteur d'intérêt (poids > 0) d'au moins un point de vue pondéré.
+
+    Un point de vue sans secteur compte comme « toutes directions ».
+    """
+    out = np.zeros(np.shape(x), bool)
+    for v in viewpoints:
+        if v.weight <= 0:
+            continue
+        az = np.degrees(np.arctan2(np.asarray(x) - v.x, np.asarray(y) - v.y))
+        out |= v.sector_weight(np.mod(az, 360.0)) > 0
+    return out
 
 
 def footprint_points(template: SceneObject, spacing: float) -> F64:
