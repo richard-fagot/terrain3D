@@ -20,6 +20,7 @@ Principe (ADR 0003) :
 from __future__ import annotations
 
 import math
+import warnings
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -30,7 +31,6 @@ from vueterrain.domain import (
     ABOVE_GROUND_THRESHOLD_M,
     EARTH_RADIUS_M,
     REFRACTION_K,
-    Bbox,
     HorizonProfile,
     PanoramaBuffers,
     PanoramaSpec,
@@ -44,8 +44,12 @@ from vueterrain.horizon import (
     NO_DATA_ELEVATION_DEG,
     GridSampler,
     RayHorizonComputer,
+    combined_horizon,
     curvature_drop,
+    exit_distance,
+    layer_min_distances,
     ray_distances,
+    reach_distance,
 )
 from vueterrain.viewshed.raycast import intersect_object, object_window
 
@@ -58,7 +62,9 @@ CLASS_COLORS = {
     SurfaceClass.ABOVE_GROUND: np.array([70.0, 115.0, 55.0]),
     SurfaceClass.FAR_HORIZON: np.array([115.0, 125.0, 120.0]),
 }
-HAZE_DISTANCE_M = 15_000.0
+HAZE_DISTANCE_M = 30_000.0
+HAZE_MAX = 0.7  # brume maximale (le relief à 100 km reste lisible)
+RIDGE_DEPTH_RATIO = 1.25
 
 
 def place_viewpoint(scene: TerrainScene, viewpoint: Viewpoint) -> Viewpoint:
@@ -73,16 +79,6 @@ def place_object(scene: TerrainScene, obj: SceneObject) -> SceneObject:
     if obj.base_z is not None:
         return obj
     return replace(obj, base_z=scene.ground_z(obj.x, obj.y))
-
-
-def exit_distance(bbox: Bbox, x: float, y: float, az_deg: F64) -> F64:
-    """Distance horizontale du point (x, y) au bord de `bbox` le long de chaque azimut."""
-    a = np.radians(az_deg)
-    sx, sy = np.sin(a), np.cos(a)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        tx = np.where(sx > 0, (bbox.xmax - x) / sx, np.where(sx < 0, (bbox.xmin - x) / sx, np.inf))
-        ty = np.where(sy > 0, (bbox.ymax - y) / sy, np.where(sy < 0, (bbox.ymin - y) / sy, np.inf))
-    return np.asarray(np.maximum(np.minimum(tx, ty), 0.0))
 
 
 def hex_to_rgb(color: str) -> F64:
@@ -120,7 +116,7 @@ class RayMarchRenderer:
         max_step_frac: float = 1.0,
         chunk_elems: int = 6_000_000,
         horizon_computer: RayHorizonComputer | None = None,
-        far_max_distance_m: float = 50_000.0,
+        far_max_distance_m: float | None = None,
         refraction_k: float = REFRACTION_K,
         earth_radius_m: float = EARTH_RADIUS_M,
         above_ground_threshold_m: float = ABOVE_GROUND_THRESHOLD_M,
@@ -146,26 +142,43 @@ class RayMarchRenderer:
         objects: Sequence[SceneObject] = (),
         horizon: HorizonProfile | None = None,
         with_color: bool = True,
+        far_dems: Sequence[Raster] | None = None,
     ) -> PanoramaBuffers:
+        """`far_dems` (extension) : cascade de DEM lointains, défaut `[scene.far_dem]`."""
         vp = place_viewpoint(scene, viewpoint)
-        buf = self.render_terrain(scene, vp, spec, horizon, with_color)
+        buf = self.render_terrain(scene, vp, spec, horizon, with_color, far_dems)
         if objects:
             buf = self.composite_objects(buf, scene, vp, objects, with_color, copy=False)
         return buf
 
     def far_horizon(
-        self, scene: TerrainScene, viewpoint: Viewpoint, az_step_deg: float
+        self,
+        scene: TerrainScene,
+        viewpoint: Viewpoint,
+        az_step_deg: float,
+        far_dems: Sequence[Raster] | None = None,
     ) -> HorizonProfile | None:
-        """Horizon lointain calculé sur `scene.far_dem`, en ignorant la zone proche."""
-        if scene.far_dem is None:
+        """Horizon lointain sur la cascade de DEM, en ignorant la zone proche (scène)."""
+        dems = self.far_dems(scene, far_dems)
+        if not dems:
             return None
         vp = place_viewpoint(scene, viewpoint)
         n = int(round(360.0 / az_step_deg))
         az = np.arange(n, dtype=np.float64) * az_step_deg
         dmin = exit_distance(scene.bbox, vp.x, vp.y, az)
-        return self.horizon_computer.compute(
-            scene.far_dem, vp, az_step_deg, self.far_max_distance_m, min_distance_m=dmin
+        return combined_horizon(
+            dems, vp, az_step_deg, self.far_max_distance_m, dmin, self.horizon_computer
         )
+
+    def far_dems(
+        self, scene: TerrainScene, far_dems: Sequence[Raster] | None = None
+    ) -> list[Raster]:
+        """Cascade de DEM lointains (du plus fin au plus grossier)."""
+        if far_dems is not None:
+            dems = list(far_dems)
+        else:
+            dems = [scene.far_dem] if scene.far_dem is not None else []
+        return sorted(dems, key=lambda r: r.res)
 
     def render_terrain(
         self,
@@ -174,47 +187,141 @@ class RayMarchRenderer:
         spec: PanoramaSpec,
         horizon: HorizonProfile | None = None,
         with_color: bool = True,
+        far_dems: Sequence[Raster] | None = None,
     ) -> PanoramaBuffers:
+        """Rendu du terrain seul.
+
+        Fond : si `horizon` est fourni, silhouette FAR_HORIZON (profondeur = distance de
+        crête) ; sinon, lancer de rayons sur la cascade `far_dems` (défaut : `scene.far_dem`)
+        au-delà de la scène, avec profondeur par pixel et ombrage (relief lointain étagé).
+        """
         vp = place_viewpoint(scene, viewpoint)
-        eye = vp.eye_z
-        H, W = spec.height, spec.width
-        az = spec.azimuths()
-        el = spec.elevations()
-        el_rad = np.radians(el)
-        tan_e = np.tan(el_rad)
         bb = scene.dsm.bbox
-        corners = np.array([[bb.xmin, bb.ymin], [bb.xmin, bb.ymax], [bb.xmax, bb.ymin]])
-        corners = np.vstack([corners, [[bb.xmax, bb.ymax]]])
-        max_d = float(np.hypot(corners[:, 0] - vp.x, corners[:, 1] - vp.y).max())
-        dist = ray_distances(
-            scene.dsm.res, max_d, spec.az_res_deg, self.min_step_frac, self.max_step_frac
+        if not bb.contains(vp.x, vp.y):
+            warnings.warn(
+                f"Point de vue {vp.id} ({vp.x:.1f}, {vp.y:.1f}) hors de la grille de la scène : "
+                "le premier plan est incomplet",
+                stacklevel=2,
+            )
+        eye = vp.eye_z
+        az = spec.azimuths()
+        el_rad = np.radians(spec.elevations())
+        a_rad = np.radians(az)
+        corners = np.array(
+            [[bb.xmin, bb.ymin], [bb.xmin, bb.ymax], [bb.xmax, bb.ymin], [bb.xmax, bb.ymax]]
         )
-        d_full = np.concatenate([[0.0], dist])
-        n_s = d_full.size
-        drop = np.asarray(curvature_drop(d_full, self.refraction_k, self.earth_radius_m))
+        max_d = float(np.hypot(corners[:, 0] - vp.x, corners[:, 1] - vp.y).max())
         dsm_s = GridSampler(scene.dsm)
-        chm_s = GridSampler(scene.canopy_height())
         z_here = float(dsm_s.bilinear(np.array([vp.x]), np.array([vp.y]))[0])
         if math.isnan(z_here) or z_here >= eye:
             z_here = eye - vp.eye_height
         z_here = min(z_here, eye - 1e-3)
 
-        depth = np.full((W, H), np.inf)
-        ids = np.zeros((W, H), np.int32)
-        hdist = np.full((W, H), np.nan)  # distance horizontale du point touché
-        a_rad = np.radians(az)
+        # 1. Zone proche (MNS)
+        dist = ray_distances(
+            scene.dsm.res, max_d, spec.az_res_deg, self.min_step_frac, self.max_step_frac
+        )
+        hit, hdist, above = self._march(
+            dsm_s,
+            GridSampler(scene.canopy_height()),
+            dist,
+            eye,
+            (vp.x, vp.y),
+            a_rad,
+            el_rad,
+            first=(0.0, z_here - eye),
+        )
+        ids = np.where(
+            hit,
+            np.where(above, SurfaceClass.ABOVE_GROUND, SurfaceClass.NEAR_GROUND),
+            SurfaceClass.SKY,
+        ).astype(np.int32)
+        layer = np.where(hit, 0, -1).astype(np.int8)  # 0 = scène, k + 1 = DEM lointain k
+
+        # 2. Fond
+        dems = self.far_dems(scene, far_dems)
+        exit_d = exit_distance(bb, vp.x, vp.y, az)
+        if horizon is not None:
+            self._fill_from_profile(horizon, az, exit_d, el_rad, ids, hdist)
+            layer[(ids == SurfaceClass.FAR_HORIZON) & (layer < 0)] = 1
+        elif dems:
+            starts = layer_min_distances(dems, vp.x, vp.y, az, exit_d)
+            for k, (dem, dmin) in enumerate(zip(dems, starts, strict=True)):
+                reach = reach_distance(dem.bbox, vp.x, vp.y)
+                if self.far_max_distance_m is not None:
+                    reach = min(reach, self.far_max_distance_m)
+                d0 = float(np.min(dmin))
+                if reach <= d0:
+                    continue
+                fdist = ray_distances(
+                    dem.res,
+                    reach,
+                    spec.az_res_deg,
+                    self.min_step_frac,
+                    self.max_step_frac,
+                    start_m=max(d0, 1e-3),
+                )
+                fhit, fdh, _ = self._march(
+                    GridSampler(dem), None, fdist, eye, (vp.x, vp.y), a_rad, el_rad, dmin=dmin
+                )
+                new = fhit & (ids == SurfaceClass.SKY)
+                ids[new] = SurfaceClass.FAR_HORIZON
+                hdist[new] = fdh[new]
+                layer[new] = k + 1
+
+        depth = np.where(np.isfinite(hdist), hdist / np.cos(el_rad)[None, :], np.inf)
+        depth_hw = np.ascontiguousarray(depth.T).astype(np.float32)
+        ids_hw = np.ascontiguousarray(ids.T)
+        color = None
+        if with_color:
+            color = self._terrain_color(
+                scene, vp, spec, ids_hw, depth_hw, np.ascontiguousarray(hdist.T), layer.T, dems
+            )
+        return PanoramaBuffers(spec, depth_hw, ids_hw, color, viewpoint_id=vp.id)
+
+    def _march(
+        self,
+        sampler: GridSampler,
+        chm_sampler: GridSampler | None,
+        dist: F64,
+        eye: float,
+        xy: tuple[float, float],
+        a_rad: F64,
+        el_rad: F64,
+        first: tuple[float, float] | None = None,
+        dmin: F64 | None = None,
+    ) -> tuple[NDArray[np.bool_], F64, NDArray[np.bool_]]:
+        """Horizon progressif sur une grille ; retourne (touché, dist. horizontale, sursol),
+        de forme (W, H).
+
+        `first` = (distance, hauteur relative à l'œil) d'un échantillon initial (le sol sous
+        l'œil pour la scène proche) ; `dmin` (W,) ignore, par colonne, les échantillons plus
+        proches (zone déjà rendue par une couche plus fine).
+        """
+        W, H = a_rad.size, el_rad.size
+        tan_e = np.tan(el_rad)
+        if first is not None:
+            d_full = np.concatenate([[first[0]], dist])
+        else:
+            d_full = np.concatenate([[dist[0]], dist])
+        n_s = d_full.size
+        drop = np.asarray(curvature_drop(d_full, self.refraction_k, self.earth_radius_m))
+        hit_o = np.zeros((W, H), bool)
+        dh_o = np.full((W, H), np.nan)
+        above_o = np.zeros((W, H), bool)
         sin_a, cos_a = np.sin(a_rad), np.cos(a_rad)
         chunk = max(1, self.chunk_elems // n_s)
         for c0 in range(0, W, chunk):
             sl = slice(c0, min(c0 + chunk, W))
             C = sl.stop - sl.start
-            xs = vp.x + sin_a[sl, None] * dist[None, :]
-            ys = vp.y + cos_a[sl, None] * dist[None, :]
-            z = dsm_s.bilinear(xs, ys)
-            chm = chm_s.bilinear(xs, ys)
+            xs = xy[0] + sin_a[sl, None] * dist[None, :]
+            ys = xy[1] + cos_a[sl, None] * dist[None, :]
+            z = sampler.bilinear(xs, ys)
             h = np.empty((C, n_s))
-            h[:, 0] = z_here - eye
             h[:, 1:] = z - drop[None, 1:] - eye
+            h[:, 0] = first[1] if first is not None else np.nan
+            if dmin is not None:
+                h[np.broadcast_to(d_full[None, :] < dmin[sl, None], h.shape)] = np.nan
             with np.errstate(divide="ignore", invalid="ignore"):
                 tan_t = h / d_full[None, :]
             tan_t[:, 0] = -np.inf
@@ -237,45 +344,39 @@ class RayMarchRenderer:
             with np.errstate(divide="ignore", invalid="ignore"):
                 t = np.clip(f_prev / (f_prev - f_cur), 0.0, 1.0)
             t = np.where(np.isfinite(t), t, 1.0)
-            dh = d_prev + t * (d_cur - d_prev)
-            chm_hit = np.take_along_axis(
-                np.concatenate([np.zeros((C, 1)), chm], axis=1), jj, axis=1
-            )
-            above = np.nan_to_num(chm_hit) > self.above_ground_threshold_m
-            depth[sl] = np.where(hit, dh / np.cos(el_rad)[None, :], np.inf)
-            hdist[sl] = np.where(hit, dh, np.nan)
-            ids[sl] = np.where(
-                hit,
-                np.where(above, SurfaceClass.ABOVE_GROUND, SurfaceClass.NEAR_GROUND),
-                SurfaceClass.SKY,
-            )
+            hit_o[sl] = hit
+            dh_o[sl] = np.where(hit, d_prev + t * (d_cur - d_prev), np.nan)
+            if chm_sampler is not None:
+                chm = chm_sampler.bilinear(xs, ys)
+                chm_hit = np.take_along_axis(
+                    np.concatenate([np.zeros((C, 1)), chm], axis=1), jj, axis=1
+                )
+                above_o[sl] = hit & (np.nan_to_num(chm_hit) > self.above_ground_threshold_m)
+        return hit_o, dh_o, above_o
 
-        # Fond : horizon lointain au-delà de la scène proche
-        if horizon is None and scene.far_dem is not None:
-            horizon = self.far_horizon(scene, vp, spec.az_res_deg)
-        if horizon is not None:
-            hz_el = horizon.elevation_at(az)
-            idx = np.searchsorted(horizon.azimuths_deg, np.mod(az, 360.0))
-            idx = np.mod(idx, horizon.azimuths_deg.size)
-            prev = np.mod(idx - 1, horizon.azimuths_deg.size)
-            pick_prev = np.abs(
-                (np.mod(az - horizon.azimuths_deg[prev] + 180.0, 360.0)) - 180.0
-            ) < np.abs((np.mod(az - horizon.azimuths_deg[idx] + 180.0, 360.0)) - 180.0)
-            hz_d = horizon.distances_m[np.where(pick_prev, prev, idx)]
-            exit_d = exit_distance(bb, vp.x, vp.y, az)
-            col_ok = (hz_el > NO_DATA_ELEVATION_DEG) & (hz_d > exit_d)
-            far = (ids == SurfaceClass.SKY) & col_ok[:, None] & (el[None, :] <= hz_el[:, None])
-            ids[far] = SurfaceClass.FAR_HORIZON
-            far_depth = hz_d[:, None] / np.cos(el_rad)[None, :]
-            depth = np.where(far, far_depth, depth)
-            hdist = np.where(far, hz_d[:, None], hdist)
-
-        depth_hw = np.ascontiguousarray(depth.T).astype(np.float32)
-        ids_hw = np.ascontiguousarray(ids.T)
-        color = None
-        if with_color:
-            color = self._terrain_color(scene, vp, spec, ids_hw, depth_hw, hdist.T)
-        return PanoramaBuffers(spec, depth_hw, ids_hw, color, viewpoint_id=vp.id)
+    @staticmethod
+    def _fill_from_profile(
+        horizon: HorizonProfile,
+        az: F64,
+        exit_d: F64,
+        el_rad: F64,
+        ids: NDArray[np.int32],
+        hdist: F64,
+    ) -> None:
+        """Silhouette FAR_HORIZON depuis un profil (en place, buffers (W, H))."""
+        el = np.degrees(el_rad)
+        hz_el = horizon.elevation_at(az)
+        idx = np.searchsorted(horizon.azimuths_deg, np.mod(az, 360.0))
+        idx = np.mod(idx, horizon.azimuths_deg.size)
+        prev = np.mod(idx - 1, horizon.azimuths_deg.size)
+        pick_prev = np.abs(
+            (np.mod(az - horizon.azimuths_deg[prev] + 180.0, 360.0)) - 180.0
+        ) < np.abs((np.mod(az - horizon.azimuths_deg[idx] + 180.0, 360.0)) - 180.0)
+        hz_d = horizon.distances_m[np.where(pick_prev, prev, idx)]
+        col_ok = (hz_el > NO_DATA_ELEVATION_DEG) & (hz_d > exit_d)
+        far = (ids == SurfaceClass.SKY) & col_ok[:, None] & (el[None, :] <= hz_el[:, None])
+        ids[far] = SurfaceClass.FAR_HORIZON
+        hdist[:] = np.where(far, hz_d[:, None], hdist)
 
     def composite_objects(
         self,
@@ -334,19 +435,28 @@ class RayMarchRenderer:
         ids: NDArray[np.int32],
         depth: NDArray[np.float32],
         hdist: F64,
+        layer: NDArray[np.int8],
+        dems: Sequence[Raster],
     ) -> NDArray[np.uint8]:
+        """Couleur (H, W, 3) : ortho + ombrage (scène), hypsométrie + ombrage (lointain),
+        perspective aérienne, liseré sur les lignes de crête."""
         H, W = ids.shape
         el = spec.elevations()
         t = np.clip(el / 30.0, 0.0, 1.0)[:, None, None]
         sky = SKY_HORIZON * (1 - t) + SKY_ZENITH * t
         out = np.broadcast_to(sky, (H, W, 3)).copy()
+        az_rad = np.radians(spec.azimuths())
+
+        def hit_xy(
+            mask: NDArray[np.bool_],
+        ) -> tuple[NDArray[np.int64], NDArray[np.int64], F64, F64]:
+            rr, cc = np.nonzero(mask)
+            dh = hdist[rr, cc]
+            return rr, cc, vp.x + dh * np.sin(az_rad[cc]), vp.y + dh * np.cos(az_rad[cc])
+
         terrain = (ids == SurfaceClass.NEAR_GROUND) | (ids == SurfaceClass.ABOVE_GROUND)
         if terrain.any():
-            rr, cc = np.nonzero(terrain)
-            a = np.radians(spec.azimuths()[cc])
-            dh = hdist[rr, cc]
-            x = vp.x + dh * np.sin(a)
-            y = vp.y + dh * np.cos(a)
+            rr, cc, x, y = hit_xy(terrain)
             rgb = None
             if scene.ortho is not None and scene.ortho.data.ndim == 3:
                 rgb = _sample_rgb(scene.ortho, x, y)
@@ -359,14 +469,46 @@ class RayMarchRenderer:
                     CLASS_COLORS[SurfaceClass.NEAR_GROUND][None, :],
                 )
                 rgb = base * (0.45 + 0.55 * shade)[:, None]
+            else:
+                rgb = rgb * (0.75 + 0.25 * shade)[:, None]
             out[rr, cc] = rgb
         far = ids == SurfaceClass.FAR_HORIZON
         out[far] = CLASS_COLORS[SurfaceClass.FAR_HORIZON]
-        # Brume atmosphérique
+        for k, dem in enumerate(dems):
+            m = far & (layer == k + 1)
+            if not m.any():
+                continue
+            rr, cc, x, y = hit_xy(m)
+            g = GridSampler(dem)
+            z = np.nan_to_num(g.bilinear(x, y), nan=0.0)
+            shade = np.nan_to_num(GridSampler(hillshade(dem, self.light)).nearest(x, y), nan=0.7)
+            out[rr, cc] = hypsometric(z) * (0.35 + 0.65 * shade)[:, None]
+        # Perspective aérienne : brume croissante, plafonnée pour garder le relief lointain
         d = np.where(np.isfinite(depth), depth, 0.0).astype(np.float64)
-        haze = (1.0 - np.exp(-d / HAZE_DISTANCE_M))[..., None]
+        haze = (HAZE_MAX * (1.0 - np.exp(-d / HAZE_DISTANCE_M)))[..., None]
         out = out * (1 - haze) + SKY_HORIZON[None, None, :] * haze
+        # Liseré de crête : le pixel du dessus est nettement plus lointain (ou du ciel)
+        d_up = np.vstack([np.full((1, W), np.inf), depth[:-1]]).astype(np.float64)
+        solid = ids != SurfaceClass.SKY
+        crest = solid & (d_up > RIDGE_DEPTH_RATIO * np.where(solid, depth, np.inf))
+        out[crest] *= 0.55
         return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def hypsometric(z: F64) -> F64:
+    """Teinte par altitude (m) : vert (plaine), ocre (moyenne montagne), gris clair (crêtes)."""
+    stops = np.array([0.0, 400.0, 1200.0, 2000.0, 2700.0, 3500.0])
+    cols = np.array(
+        [
+            [110.0, 140.0, 90.0],
+            [95.0, 125.0, 80.0],
+            [120.0, 120.0, 85.0],
+            [135.0, 125.0, 110.0],
+            [175.0, 172.0, 168.0],
+            [230.0, 232.0, 235.0],
+        ]
+    )
+    return np.stack([np.interp(z, stops, cols[:, i]) for i in range(3)], axis=-1)
 
 
 def _sample_rgb(ortho: Raster, x: F64, y: F64) -> F64 | None:

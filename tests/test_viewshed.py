@@ -100,6 +100,9 @@ def test_reference_a_box_angular_extent(flat_scene, renderer, flat_ref):
     half = math.degrees(math.atan((w / 2) / D))
     assert az_lo == pytest.approx(90.0 - half, abs=0.5)
     assert az_hi == pytest.approx(90.0 + half, abs=0.5)
+    # Assertion resserrée : bords exacts au pixel près (0,1°) + marge d'arrondi
+    for got, exp in ((el_top, exp_top), (el_bot, exp_bot), (az_lo, 90 - half), (az_hi, 90 + half)):
+        assert got == pytest.approx(exp, abs=0.15)
     m = PanoramaImpactEvaluator().evaluate(flat_ref, out, [obj], vp0(), ImpactParams())[0]
     assert m.visible
     assert m.az_extent_deg == pytest.approx(2 * half, abs=0.5)
@@ -248,7 +251,11 @@ def test_impact_score_formula():
 
 @pytest.mark.slow
 def test_benchmark_400x400(renderer):
-    """Grille 400 x 400 à 0,5 m, panorama 3600 x 500 : quelques secondes (cf. ADR 0003)."""
+    """Grille 400 x 400 à 0,5 m, panorama 3600 x 500 avec couleur (cf. ADR 0003).
+
+    Terrain : z = 3·sin(x/17)·cos(y/23) + 0,02·x (ondulations ±3 m, pente 2 %), sans sursol ni
+    relief lointain. Mesuré 0,6–0,9 s (4 vCPU) ; garde-fou 4 s (marge ×4 pour machine chargée).
+    """
     import time
 
     bb = Bbox.around(0.0, 0.0, 100.0)
@@ -261,4 +268,4 @@ def test_benchmark_400x400(renderer):
     out = renderer.render(scene, vp, SPEC)
     elapsed = time.perf_counter() - t
     assert out.ids.shape == (500, 3600)
-    assert elapsed < 20.0
+    assert elapsed < 4.0, f"rendu de référence trop lent : {elapsed:.2f} s"

@@ -18,6 +18,7 @@ from vueterrain.domain import (
 )
 from vueterrain.domain.protocols import HeatmapComputer
 from vueterrain.viewshed import PanoramaImpactEvaluator, ProjectionHeatmapComputer, RayMarchRenderer
+from vueterrain.viewshed.heatmap import footprint_points
 
 SPEC = PanoramaSpec()
 SHELTER = SceneObject("abri", ObjectShape.BOX, 0.0, 0.0, height=2.3, width=3.0, depth=2.0)
@@ -113,3 +114,47 @@ def test_heatmap_north_wrap_and_multi_viewpoint():
     full = PanoramaImpactEvaluator().evaluate(r1, out, [obj], v1, p)[0].score
     assert value_at(s1, 0.5, -4.5) == pytest.approx(full, abs=max(3.0, 0.1 * full))
     assert full > 20.0
+
+
+def test_above_ground_exclusion_uses_whole_footprint():
+    """Un poteau (0,5 m) sous l'emprise, loin des 9 points de contrôle historiques, exclut."""
+    bb = Bbox(-20, -20, 20, 20)
+    dtm = synthetic.flat(bb, 0.5)
+    dsm = synthetic.flat(bb, 0.5)
+    # candidat centré en (10.5, 5.5) ; poteau en (+0,75 ; +0,5) relatif (hors coins/milieux)
+    synthetic.add_block(dsm, 11.0, 5.75, 11.5, 6.25, 3.0)
+    scene = synthetic.make_scene(dtm, dsm)
+    vp = Viewpoint("P", -15.0, -15.0, ground_z=0.0)
+    renderer = RayMarchRenderer()
+    ref = renderer.render(scene, vp, SPEC, with_color=False)
+    res = ProjectionHeatmapComputer(renderer=renderer, n_validate=0).compute(
+        scene, SHELTER, [vp], [ref], ImpactParams()
+    )
+    assert math.isnan(value_at(res, 10.5, 5.5))
+    assert not math.isnan(value_at(res, 5.5, -5.5))
+    pts = footprint_points(SHELTER, 0.25)
+    assert pts[:, 0].min() == pytest.approx(-1.5) and pts[:, 1].max() == pytest.approx(1.0)
+    assert len(pts) > 50
+
+
+def test_ties_broken_by_occlusion_margin(hill_case):
+    """Positions ex æquo (score nul derrière la colline) : la mieux cachée d'abord."""
+    scene, vp, ref, renderer, res = hill_case
+    hm = ProjectionHeatmapComputer(renderer=renderer)
+    quad = SHELTER.moved_to(0.0, 0.0, base_z=0.0).bounding_corners()[:4, :2]
+    xs = np.array([b.x for b in res.best])
+    ys = np.array([b.y for b in res.best])
+    zs = np.array([scene.ground_z(x, y) for x, y in zip(xs, ys, strict=True)])
+    _, margin = hm.project_details(xs, ys, zs, quad, SHELTER.height, vp, ref, ImpactParams())
+    zero = np.array([b.validated_score == 0.0 for b in res.best])
+    assert zero.sum() >= 2
+    m0 = margin[zero]
+    assert np.all(np.diff(m0) <= 1e-9)
+    assert m0[0] > 0  # caché avec une réserve angulaire
+
+
+def test_viewpoint_outside_grid_warns():
+    scene = synthetic.flat_scene(half_size=20.0, res=0.5)
+    vp = Viewpoint("P", 50.0, 0.0, ground_z=0.0)
+    with pytest.warns(UserWarning, match="hors de la grille"):
+        RayMarchRenderer().render(scene, vp, PanoramaSpec(az_res_deg=1.0, el_res_deg=1.0))

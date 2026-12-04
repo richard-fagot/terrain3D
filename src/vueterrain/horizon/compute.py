@@ -12,6 +12,7 @@ Vectorisé numpy par paquets d'azimuts (mémoire bornée).
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -19,6 +20,7 @@ from numpy.typing import ArrayLike, NDArray
 from vueterrain.domain import (
     EARTH_RADIUS_M,
     REFRACTION_K,
+    Bbox,
     HorizonProfile,
     Raster,
     Viewpoint,
@@ -76,11 +78,17 @@ class RayHorizonComputer:
         eye = eye_altitude(sampler, viewpoint)
         n_az = int(round(360.0 / az_step_deg))
         az = np.arange(n_az, dtype=np.float64) * az_step_deg
+        dmin = np.broadcast_to(np.asarray(min_distance_m, dtype=np.float64), (n_az,))
+        d0 = float(np.min(dmin))
         dist = ray_distances(
-            dem.res, max_distance_m, az_step_deg, self.min_step_frac, self.max_step_frac
+            dem.res,
+            max_distance_m,
+            az_step_deg,
+            self.min_step_frac,
+            self.max_step_frac,
+            start_m=d0 if d0 > 0 else None,
         )
         drop = np.asarray(curvature_drop(dist, self.refraction_k, self.earth_radius_m))
-        dmin = np.broadcast_to(np.asarray(min_distance_m, dtype=np.float64), (n_az,))
         el_out = np.full(n_az, NO_DATA_ELEVATION_DEG)
         d_out = np.zeros(n_az)
         chunk = max(1, self.chunk_elems // dist.size)
@@ -117,3 +125,112 @@ def horizon_elevation_angle(
 ) -> NDArray[np.float64]:
     """Élévation apparente (°) d'un point d'altitude h à la distance horizontale d."""
     return np.asarray(np.degrees(np.arctan2(h - np.asarray(curvature_drop(d, k)) - eye_z, d)))
+
+
+def exit_distance(
+    bbox: Bbox, x: float, y: float, az_deg: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Distance horizontale du point (x, y) au bord de `bbox` le long de chaque azimut.
+
+    0 si le point est hors de `bbox` et que le rayon n'y entre pas (ou en sort aussitôt).
+    """
+    a = np.radians(np.asarray(az_deg, dtype=np.float64))
+    sx, sy = np.sin(a), np.cos(a)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tx = np.where(sx > 0, (bbox.xmax - x) / sx, np.where(sx < 0, (bbox.xmin - x) / sx, np.inf))
+        ty = np.where(sy > 0, (bbox.ymax - y) / sy, np.where(sy < 0, (bbox.ymin - y) / sy, np.inf))
+    return np.asarray(np.maximum(np.minimum(tx, ty), 0.0))
+
+
+def reach_distance(bbox: Bbox, x: float, y: float) -> float:
+    """Plus grande distance utile d'un rayon horizontal issu de (x, y) dans `bbox`.
+
+    Distance au bord le plus éloigné selon les axes (rayon du cercle couvert « au mieux »).
+    """
+    return float(max(x - bbox.xmin, bbox.xmax - x, y - bbox.ymin, bbox.ymax - y, 0.0))
+
+
+def layer_min_distances(
+    dems: Sequence[Raster],
+    x: float,
+    y: float,
+    az_deg: NDArray[np.float64],
+    start: NDArray[np.float64] | float = 0.0,
+) -> list[NDArray[np.float64]]:
+    """Distances de début de chaque DEM d'une cascade (du plus fin au plus grossier).
+
+    Le DEM k n'est utilisé qu'au-delà de la zone couverte par les DEM plus fins
+    (`exit_distance` de leur emprise) et au-delà de `start` (ex. le bord de la scène proche).
+    """
+    cur = np.broadcast_to(np.asarray(start, dtype=np.float64), az_deg.shape).copy()
+    out: list[NDArray[np.float64]] = []
+    for dem in dems:
+        out.append(cur.copy())
+        bb = dem.bbox
+        if bb.contains(x, y):
+            cur = np.maximum(cur, exit_distance(bb, x, y, az_deg))
+    return out
+
+
+def combined_horizon(
+    dems: Sequence[Raster],
+    viewpoint: Viewpoint,
+    az_step_deg: float = 0.1,
+    max_distance_m: float | None = None,
+    min_distance_m: ArrayLike = 0.0,
+    computer: RayHorizonComputer | None = None,
+) -> HorizonProfile:
+    """Horizon sur une cascade de DEM triés du plus fin au plus grossier.
+
+    Chaque DEM couvre l'anneau qui commence où s'arrête le précédent ; l'horizon retenu est
+    le maximum des élévations (et la distance de crête correspondante). `max_distance_m`
+    None = portée de chaque DEM (`reach_distance`). `viewpoint.ground_z` doit être renseigné
+    ou lisible sur le premier DEM.
+    """
+    if not dems:
+        raise ValueError("Aucun DEM pour l'horizon")
+    comp = computer or RayHorizonComputer()
+    if viewpoint.ground_z is None:
+        for dem in dems:
+            try:
+                z = eye_altitude(dem, viewpoint) - viewpoint.eye_height
+            except ValueError:
+                continue
+            viewpoint = viewpoint.with_ground(z)
+            break
+        else:
+            raise ValueError(f"Point de vue {viewpoint.id} hors de tous les DEM")
+    n = int(round(360.0 / az_step_deg))
+    az = np.arange(n, dtype=np.float64) * az_step_deg
+    starts = layer_min_distances(dems, viewpoint.x, viewpoint.y, az, np.asarray(min_distance_m))
+    best: HorizonProfile | None = None
+    reach = 0.0
+    for dem, dmin in zip(dems, starts, strict=True):
+        r = reach_distance(dem.bbox, viewpoint.x, viewpoint.y)
+        md = r if max_distance_m is None else min(max_distance_m, r)
+        if md <= 0:
+            continue
+        reach = max(reach, md)
+        p = comp.compute(dem, viewpoint, az_step_deg, md, min_distance_m=dmin)
+        if best is None:
+            best = p
+            continue
+        take = p.elevations_deg > best.elevations_deg
+        best = HorizonProfile(
+            viewpoint.id,
+            az,
+            np.where(take, p.elevations_deg, best.elevations_deg),
+            np.where(take, p.distances_m, best.distances_m),
+            max_distance_m=reach,
+            refraction_k=comp.refraction_k,
+        )
+    if best is None:
+        raise ValueError(f"Point de vue {viewpoint.id} hors de tous les DEM")
+    return HorizonProfile(
+        best.viewpoint_id,
+        best.azimuths_deg,
+        best.elevations_deg,
+        best.distances_m,
+        max_distance_m=reach,
+        refraction_k=best.refraction_k,
+    )

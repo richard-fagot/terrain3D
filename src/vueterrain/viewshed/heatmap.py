@@ -23,6 +23,7 @@ import math
 from collections.abc import Sequence
 
 import numpy as np
+import shapely
 from numpy.typing import NDArray
 
 from vueterrain.domain import (
@@ -85,6 +86,7 @@ class ProjectionHeatmapComputer:
         viewpoint_clearance_m: float = 1.0,
         above_ground_threshold_m: float = ABOVE_GROUND_THRESHOLD_M,
         chunk_pixels: int = 4_000_000,
+        tie_resolution: float = 0.01,
     ) -> None:
         self.renderer = renderer or RayMarchRenderer()
         self.evaluator = evaluator or PanoramaImpactEvaluator()
@@ -93,6 +95,7 @@ class ProjectionHeatmapComputer:
         self.viewpoint_clearance_m = viewpoint_clearance_m
         self.above_ground_threshold_m = above_ground_threshold_m
         self.chunk_pixels = chunk_pixels
+        self.tie_resolution = tie_resolution  # écart de score (points) considéré ex æquo
 
     # ------------------------------------------------------------------ API
     def compute(
@@ -119,14 +122,12 @@ class ProjectionHeatmapComputer:
         cx, cy = X.ravel(), Y.ravel()
         n = cx.size
 
-        # Emprise relative (4 coins de la boîte englobante) + points de contrôle au sol
+        # Emprise relative : 4 coins de la boîte englobante + emprise rastérisée (points
+        # espacés de res/2 du MNT, bords inclus) pour les exclusions (pente, sursol, bord)
         unit = template.moved_to(0.0, 0.0, base_z=0.0)
         quad = unit.bounding_corners()[:4, :2]
-        mids = 0.5 * (quad + np.roll(quad, -1, axis=0))
-        probes = np.vstack([[0.0, 0.0], quad, mids])  # (9, 2)
+        probes = footprint_points(template, 0.5 * scene.dtm.res)
         circum = float(np.hypot(quad[:, 0], quad[:, 1]).max())
-        px = cx[:, None] + probes[None, :, 0]
-        py = cy[:, None] + probes[None, :, 1]
 
         reasons: dict[str, int] = {}
         excluded = np.zeros(n, bool)
@@ -138,30 +139,47 @@ class ProjectionHeatmapComputer:
             excluded[:] |= mask
 
         dtm_s = GridSampler(scene.dtm)
-        zp = dtm_s.bilinear(px, py)
-        exclude("hors_emprise", np.isnan(zp).any(axis=1))
+        slope_s = GridSampler(slope_percent(scene.dtm))
+        chm_s = GridSampler(scene.canopy_height())
+        out_box = np.zeros(n, bool)
+        steep = np.zeros(n, bool)
+        above = np.zeros(n, bool)
+        per = max(1, self.chunk_pixels // max(probes.shape[0], 1))
+        for i0 in range(0, n, per):
+            sl = slice(i0, min(i0 + per, n))
+            px = cx[sl, None] + probes[None, :, 0]
+            py = cy[sl, None] + probes[None, :, 1]
+            out_box[sl] = np.isnan(dtm_s.nearest(px, py)).any(axis=1)
+            steep[sl] = (
+                np.nan_to_num(slope_s.nearest(px, py), nan=np.inf).max(axis=1) > max_slope_pct
+            )
+            chm = np.nan_to_num(chm_s.nearest(px, py), nan=0.0)
+            above[sl] = chm.max(axis=1) > self.above_ground_threshold_m
+        center_z = dtm_s.bilinear(cx, cy)
+        exclude("hors_emprise", out_box | np.isnan(center_z))
         near_vp = np.zeros(n, bool)
         for v in vps:
             near_vp |= np.hypot(cx - v.x, cy - v.y) <= circum + self.viewpoint_clearance_m
         exclude("point_de_vue", near_vp)
-        slope = GridSampler(slope_percent(scene.dtm)).nearest(px, py)
-        exclude("pente", np.nan_to_num(slope, nan=np.inf).max(axis=1) > max_slope_pct)
-        chm = GridSampler(scene.canopy_height()).bilinear(px, py)
-        exclude("sursol", np.nan_to_num(chm, nan=0.0).max(axis=1) > self.above_ground_threshold_m)
+        exclude("pente", steep)
+        exclude("sursol", above)
 
         valid = np.nonzero(~excluded)[0]
-        base_z = zp[valid, 0]
+        base_z = center_z[valid]
         wsum = float(sum(v.weight for v in vps))
         if wsum <= 0:
             raise ValueError("La somme des poids des points de vue doit être > 0")
         combined = np.zeros(valid.size)
+        margin = np.full(valid.size, np.inf)
         for k, (v, ref) in enumerate(zip(vps, references, strict=True)):
             if progress:
                 progress(f"heatmap PV {v.id}", k / (len(vps) + 1))
-            s = self.project_scores(
+            s, m = self.project_details(
                 cx[valid], cy[valid], base_z, quad, template.height, v, ref, params
             )
             combined += v.weight * s
+            if v.weight > 0:
+                margin = np.minimum(margin, m)
         combined /= wsum
         flat = grid.data.ravel()
         flat[valid] = combined.astype(np.float32)
@@ -169,7 +187,16 @@ class ProjectionHeatmapComputer:
         if progress:
             progress("validation des meilleures positions", len(vps) / (len(vps) + 1))
         best = self._validate(
-            scene, template, vps, references, params, cx[valid], cy[valid], base_z, combined
+            scene,
+            template,
+            vps,
+            references,
+            params,
+            cx[valid],
+            cy[valid],
+            base_z,
+            combined,
+            margin,
         )
         if progress:
             progress("terminé", 1.0)
@@ -188,13 +215,32 @@ class ProjectionHeatmapComputer:
         params: ImpactParams,
     ) -> F64:
         """Score estimé (0-100) de l'objet posé en chaque (x, y, base_z), vu de `viewpoint`."""
+        return self.project_details(x, y, base_z, quad, height, viewpoint, reference, params)[0]
+
+    def project_details(
+        self,
+        x: F64,
+        y: F64,
+        base_z: F64,
+        quad: F64,
+        height: float,
+        viewpoint: Viewpoint,
+        reference: PanoramaBuffers,
+        params: ImpactParams,
+    ) -> tuple[F64, F64]:
+        """(score estimé 0-100, marge d'occlusion en degrés) pour chaque position.
+
+        Marge d'occlusion : min sur les colonnes couvertes de (élévation du sommet de
+        l'occultant situé devant l'objet − élévation du haut de l'objet). > 0 : l'objet est
+        caché avec cette réserve angulaire ; < 0 : il dépasse. Sert à départager les ex æquo.
+        """
         spec = reference.spec
         H, W = spec.height, spec.width
         stats = ReferenceStats.from_reference(reference, viewpoint, params)
         ref_depth = reference.depth.astype(np.float64)
         n = x.size
         if n == 0:
-            return np.zeros(0)
+            return np.zeros(0), np.zeros(0)
         ex, ey, ez = viewpoint.x, viewpoint.y, viewpoint.eye_z
         dx = x[:, None] + quad[None, :, 0] - ex  # (n, 4)
         dy = y[:, None] + quad[None, :, 1] - ey
@@ -274,7 +320,20 @@ class ProjectionHeatmapComputer:
                 solid_w += np.bincount(pc, weights=wgt, minlength=n)
                 land_w += np.bincount(pc, weights=wgt * stats.landscape[prow, pcol], minlength=n)
             e0 = e1
-        return impact_score_array(solid_w, land_w, hor_deg, params)
+
+        # Marge d'occlusion : première ligne (depuis le haut) dont la profondeur de référence
+        # est < distance à l'objet = sommet de l'occultant dans la colonne
+        cm = np.minimum.accumulate(np.minimum(ref_depth, 1e7), axis=0)  # (H, W), décroissant
+        big = 2e7
+        keys = (-cm.T + np.arange(W)[:, None] * big).ravel()
+        q = -d_near[cand] + col * big
+        r_occ = np.searchsorted(keys, q, side="left") - col * H  # H : aucun occultant
+        has = nrows > 0
+        m_entry = np.where(has, (r_top - r_occ) * spec.el_res_deg, np.inf)
+        margin = np.full(n, np.inf)
+        np.minimum.at(margin, cand, m_entry)
+        margin = np.where(np.isfinite(margin), margin, 90.0)
+        return impact_score_array(solid_w, land_w, hor_deg, params), margin
 
     # ------------------------------------------------------------------ validation
     def _validate(
@@ -288,29 +347,64 @@ class ProjectionHeatmapComputer:
         y: F64,
         base_z: F64,
         scores: F64,
+        margin: F64 | None = None,
     ) -> list[CandidatePosition]:
+        """Rendu exact des `n_validate` meilleures positions, espacées de `min_separation_m`.
+
+        Classement : score estimé (arrondi à `tie_resolution` point), puis marge d'occlusion
+        décroissante (le mieux caché d'abord), puis distance moyenne pondérée aux points de
+        vue décroissante (plus loin = moins sensible aux erreurs de MNS).
+        """
         if x.size == 0 or self.n_validate <= 0:
             return []
         quad = template.moved_to(0.0, 0.0, base_z=0.0).bounding_corners()[:4, :2]
         sep = self.min_separation_m
         if sep is None:
             sep = float(2 * np.hypot(quad[:, 0], quad[:, 1]).max())
-        order = np.argsort(scores, kind="stable")
+        wsum = float(sum(v.weight for v in vps))
+        dist = sum(v.weight * np.hypot(x - v.x, y - v.y) for v in vps) / wsum
+        mg = np.zeros_like(scores) if margin is None else margin
+        key_score = np.round(scores / self.tie_resolution)
+        order = np.lexsort((-np.asarray(dist), -mg, key_score))
         picked: list[int] = []
         for i in order:
             if all(math.hypot(x[i] - x[j], y[i] - y[j]) >= sep for j in picked):
                 picked.append(int(i))
                 if len(picked) >= self.n_validate:
                     break
-        wsum = float(sum(v.weight for v in vps))
-        out: list[CandidatePosition] = []
-        for i in picked:
+        out: list[tuple[float, int, CandidatePosition]] = []
+        for rank, i in enumerate(picked):
             obj = template.moved_to(float(x[i]), float(y[i]), base_z=float(base_z[i]))
             total = 0.0
             for v, ref in zip(vps, references, strict=True):
                 buf = self.renderer.composite_objects(ref, scene, v, [obj], with_color=False)
                 m = self.evaluator.evaluate(ref, buf, [obj], v, params)[0]
                 total += v.weight * m.score
-            out.append(CandidatePosition(float(x[i]), float(y[i]), float(scores[i]), total / wsum))
-        out.sort(key=lambda c: c.validated_score if c.validated_score is not None else c.score)
-        return out
+            val = total / wsum
+            cp = CandidatePosition(float(x[i]), float(y[i]), float(scores[i]), val)
+            out.append((round(val / self.tie_resolution), rank, cp))
+        out.sort(key=lambda t: (t[0], t[1]))  # ex æquo validés : ordre de pré-classement
+        return [t[2] for t in out]
+
+
+def footprint_points(template: SceneObject, spacing: float) -> F64:
+    """Points (M, 2) couvrant l'emprise au sol de `template` relative à son centre.
+
+    Grille de pas <= `spacing` dans l'emprise (bords et sommets inclus) : rastérisation de
+    l'empreinte pour tester pente et sursol sur toute la surface occupée.
+    """
+    poly_xy = template.moved_to(0.0, 0.0, base_z=0.0).footprint_xy(n_cyl=32)
+    poly = shapely.Polygon(poly_xy)
+    xmin, ymin, xmax, ymax = poly.bounds
+    nx = max(2, int(math.ceil((xmax - xmin) / spacing)) + 1)
+    ny = max(2, int(math.ceil((ymax - ymin) / spacing)) + 1)
+    gx, gy = np.meshgrid(np.linspace(xmin, xmax, nx), np.linspace(ymin, ymax, ny))
+    gx, gy = gx.ravel(), gy.ravel()
+    inside = shapely.contains_xy(poly.buffer(1e-6), gx, gy)
+    edges: list[F64] = []
+    for a, b in zip(poly_xy, np.roll(poly_xy, -1, axis=0), strict=True):
+        k = max(1, int(math.ceil(float(np.hypot(*(b - a))) / spacing)))
+        t = np.linspace(0.0, 1.0, k, endpoint=False)[:, None]
+        edges.append(a + t * (b - a))
+    pts = np.vstack([np.column_stack([gx[inside], gy[inside]]), *edges, [[0.0, 0.0]]])
+    return np.asarray(pts, dtype=np.float64)
