@@ -169,7 +169,8 @@ def build_terrain_mesh(
         remap[flat_keep] = np.arange(len(flat_keep))
         faces = remap[full].astype(np.int32)
     else:
-        keep = _select_nodes(
+        nan_mask = ~valid
+        args = (
             z,
             valid,
             ex,
@@ -180,9 +181,10 @@ def build_terrain_mesh(
             near_radius if transition is None else transition,
             t.res,
         )
-        nan_mask = ~valid
+        keep = _select_nodes(*args)
         if nan_mask.any():  # les voisins valides d'un NaN sont des sommets
             keep |= ndimage.binary_dilation(nan_mask, np.ones((3, 3), bool)) & valid
+            keep = _select_nodes(*args, init=keep)
         for _ in range(MAX_REPAIR):
             flat_keep = np.flatnonzero(keep.ravel())
             rr, cc = np.divmod(flat_keep, cols)
@@ -204,6 +206,7 @@ def build_terrain_mesh(
             if not lost.any():
                 break
             keep |= ndimage.binary_dilation(lost, np.ones((3, 3), bool)) & valid
+            keep = _select_nodes(*args, init=keep)  # reprend le raffinement d'erreur
         else:  # pragma: no cover - garde-fou : repli sur la grille complète
             keep = valid
             flat_keep = np.flatnonzero(keep.ravel())
@@ -249,6 +252,7 @@ def _select_nodes(
     max_error: float,
     transition: float,
     res: float,
+    init: NDArray[np.bool_] | None = None,
 ) -> NDArray[np.bool_]:
     """Nœuds conservés : zone proche entière + raffinement glouton piloté par l'erreur."""
     rows, cols = z.shape
@@ -269,6 +273,8 @@ def _select_nodes(
     seeds[-1, ::SEED_STEP] = True
     seeds[[0, 0, -1, -1], [0, -1, 0, -1]] = True
     keep = (seeds | forced) & valid
+    if init is not None:
+        keep |= init
     # coins de l'enveloppe valide : garantit une enveloppe convexe qui recouvre les nœuds
     rr_all, cc_all = np.nonzero(valid)
     for cond in (rr_all + cc_all, rr_all - cc_all):
