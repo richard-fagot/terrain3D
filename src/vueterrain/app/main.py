@@ -664,7 +664,7 @@ def download_buttons(prefix: str) -> None:
 def run_generation() -> None:
     s = Session.from_dict(current_session().to_dict())  # instantané
     s.output_dir = str(ss.out_dir)
-    key = pl.session_digest(s, options())
+    key = pl.session_digest(s, options().for_generation())
     if ss.gen is not None and ss.gen_key == key:
         st.info("Terrain déjà généré pour cette session : résultat réutilisé, aucun recalcul.")
         return
@@ -707,7 +707,7 @@ def generate_panel() -> None:
         st.caption("Dessinez d'abord un rectangle sur la carte.")
     gen = ss.gen
     if gen is not None:
-        fresh = ss.gen_key == pl.session_digest(s, options())
+        fresh = ss.gen_key == pl.session_digest(s, options().for_generation())
         st.caption(
             f"Terrain dans `{gen.out_dir}`"
             + ("" if fresh else " (session modifiée depuis : « Générer » pour mettre à jour)")

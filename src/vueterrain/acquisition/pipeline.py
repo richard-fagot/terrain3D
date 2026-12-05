@@ -30,6 +30,8 @@ DEFAULT_FAR_RADIUS_M = 100_000.0
 FAR_FINE_LIMIT_M = 50_000.0  # au-delà, pas de 50 m au lieu de 25 m
 DEFAULT_MID_RADIUS_M = 2_000.0
 DEFAULT_MID_RESOLUTION = 5.0
+DEFAULT_MID_ORTHO_RESOLUTION = 2.0  # m/px (ADR 0012)
+MID_ORTHO_MAX_SIDE_PX = 2500  # au-delà, la résolution est dégradée (anneau de grande zone)
 MAX_FILL_FRACTION = 0.5  # au-delà, on ne comble pas : la scène serait fictive
 
 
@@ -87,6 +89,8 @@ def acquire(
     mid_radius_m: float = DEFAULT_MID_RADIUS_M,
     mid_resolution: float = DEFAULT_MID_RESOLUTION,
     mid_surface: str = "dsm",
+    with_mid_ortho: bool = True,
+    mid_ortho_resolution: float = DEFAULT_MID_ORTHO_RESOLUTION,
     sources: Sources | None = None,
     client: HttpClient | None = None,
     cache: DiskCache | None = None,
@@ -150,6 +154,21 @@ def acquire(
                 )
             warnings.extend(n for p in m.provenance if p.fallback_used for n in p.notes[-1:])
 
+    mid_ortho: Raster | None = None
+    if mid_radius_m > 0 and with_ortho and with_mid_ortho:
+        ring = bbox.buffer(mid_radius_m)
+        # même couche/fournisseur que l'ortho de la zone ; résolution plafonnée à ~2500 px de côté
+        side = max(ring.width, ring.height)
+        mres = max(mid_ortho_resolution, float(np.ceil(side / MID_ORTHO_MAX_SIDE_PX)))
+        try:
+            mid_ortho = ortho.get_ortho(ring, mres, step("ortho intermédiaire", 0.75, 0.82))
+        except AcquisitionError as e:
+            warnings.append(f"ortho de l'anneau intermédiaire indisponible : {e}")
+        else:
+            warnings.extend(
+                n for p in mid_ortho.provenance if p.fallback_used for n in p.notes[-1:]
+            )
+
     far_r: Raster | None = None
     if far_radius_m > 0:
         fb = bbox.buffer(far_radius_m)
@@ -194,7 +213,15 @@ def acquire(
     zmin = float(np.nanmin(zdata)) if not np.isnan(zdata).all() else 0.0
     frame = LocalFrame.from_bbox(bbox, origin_z=float(np.floor(zmin)))
     scene = TerrainScene(
-        bbox, dtm, dsm, frame, far_dem=far_r, ortho=ortho_r, mid_dems=mid, warnings=tuple(warnings)
+        bbox,
+        dtm,
+        dsm,
+        frame,
+        far_dem=far_r,
+        ortho=ortho_r,
+        mid_dems=mid,
+        mid_ortho=mid_ortho,
+        warnings=tuple(warnings),
     )
     if progress:
         progress("terminé", 1.0)

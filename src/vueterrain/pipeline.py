@@ -24,7 +24,7 @@ import io
 import json
 import zipfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +71,7 @@ DEFAULT_MAX_SIDE_M = 500.0
 DEFAULT_FAR_RESOLUTION_M: float | None = (
     None  # None : choix de acquire() (25 m <= 50 km, sinon 50 m)
 )
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 SCENE_CACHE_NAME = "scene_cache.npz"
 SESSION_NAME = "session.json"
 WGS84 = "EPSG:4326"
@@ -193,6 +193,8 @@ class PipelineOptions:
     mid_surface: str | None = None  # None : défaut d'acquire() ("dsm")
     resolution_m: float | None = None  # résolution MNT/MNS ; None : native IGN
     ortho_resolution_m: float | None = None  # None : native IGN
+    with_mid_ortho: bool = True  # ortho basse résolution de l'anneau intermédiaire (ADR 0012)
+    mid_ortho_resolution_m: float | None = None  # None : défaut d'acquire() (2 m)
     # Relief (ADR 0011) : "sol" (défaut) = rendu, métriques et heatmap sur le MNT seul, anneau
     # intermédiaire en MNT ; "sursol" = MNS (arbres, bâti). Exclusion sursol de la heatmap :
     # toujours sur le vrai MNS.
@@ -216,6 +218,15 @@ class PipelineOptions:
         if self.mid_surface is not None:
             return self.mid_surface
         return "dtm" if self.relief == "sol" else None
+
+    def for_generation(self) -> PipelineOptions:
+        """Options sans les paramètres de vue (analyse seule) : base de la clé de génération."""
+        return replace(
+            self,
+            view_el_min_deg=DEFAULT_VIEW_EL_MIN_DEG,
+            view_el_max_deg=DEFAULT_VIEW_EL_MAX_DEG,
+            view_margin_deg=DEFAULT_VIEW_MARGIN_DEG,
+        )
 
     def analysis_kwargs(self) -> dict[str, Any]:
         """Arguments de `run_analysis` portés par les options (relief, vue humaine)."""
@@ -410,6 +421,8 @@ def scene_key(session: Session, options: PipelineOptions) -> str:
             options.effective_mid_surface,
             options.resolution_m,
             options.ortho_resolution_m,
+            options.with_mid_ortho,
+            options.mid_ortho_resolution_m,
         ]
     )
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
@@ -449,6 +462,7 @@ def save_scene_cache(scene: TerrainScene, out_dir: str | Path, key: str) -> Path
         "far_dem": None,
         "ortho": None,
         "mid_dems": [],
+        "mid_ortho": None,
         "warnings": list(scene.warnings),
     }
     if scene.far_dem is not None:
@@ -457,6 +471,9 @@ def save_scene_cache(scene: TerrainScene, out_dir: str | Path, key: str) -> Path
     if scene.ortho is not None:
         arrays["ortho"] = scene.ortho.data
         meta["ortho"] = _raster_meta(scene.ortho)
+    if scene.mid_ortho is not None:
+        arrays["mid_ortho"] = scene.mid_ortho.data
+        meta["mid_ortho"] = _raster_meta(scene.mid_ortho)
     for i, m in enumerate(scene.mid_dems):
         arrays[f"mid_{i}"] = m.data
         meta["mid_dems"].append(_raster_meta(m))
@@ -497,6 +514,7 @@ def load_scene_cache(out_dir: str | Path, key: str) -> TerrainScene | None:
                 far_dem=raster("far_dem", meta["far_dem"]),
                 ortho=raster("ortho", meta["ortho"]),
                 mid_dems=mids,
+                mid_ortho=raster("mid_ortho", meta.get("mid_ortho")),
                 warnings=tuple(meta["warnings"]),
             )
     except Exception:  # cache illisible, périmé ou piégé (pickle refusé) : on retélécharge
@@ -576,7 +594,10 @@ def acquire_scene_for(
     def cb(_step: str, f: float) -> None:
         _emit(progress, float(np.interp(f, _ACQ_X, _ACQ_Y)))
 
-    kwargs: dict[str, Any] = {"with_ortho": opt.with_ortho}
+    kwargs: dict[str, Any] = {
+        "with_ortho": opt.with_ortho,
+        "with_mid_ortho": opt.with_mid_ortho,
+    }
     if opt.far_resolution_m is not None:
         kwargs["far_resolution"] = opt.far_resolution_m
     if opt.mid_radius_m is not None:
@@ -586,6 +607,7 @@ def acquire_scene_for(
         ("mid_surface", opt.effective_mid_surface),
         ("resolution", opt.resolution_m),
         ("ortho_resolution", opt.ortho_resolution_m),
+        ("mid_ortho_resolution", opt.mid_ortho_resolution_m),
     ):
         if val is not None:
             kwargs[name] = val

@@ -260,3 +260,24 @@ def test_mid_ring_test_zone_cold_then_offline(tmp_path):  # type: ignore[no-unty
         f"\n[anneau 2 km] {mid.shape} px, à froid {cold:.1f} s, cache {mb:.1f} Mo ; "
         f"à chaud {hot:.2f} s ; {notes[-120:]}"
     )
+
+
+def test_mid_ortho_test_zone_non_empty(tmp_path):  # type: ignore[no-untyped-def]
+    import time
+
+    client, cache = HttpClient(), DiskCache(tmp_path)
+    t0 = time.perf_counter()
+    res = acquire(
+        TEST_BBOX,
+        far_radius_m=0,
+        mid_radius_m=2000.0,
+        mid_surface="dtm",
+        client=client,
+        cache=cache,
+    )
+    mo = res.scene.mid_ortho
+    assert mo is not None and mo.res == 2.0 and mo.data.shape[0] >= 2000
+    assert float((mo.data.sum(axis=2) > 0).mean()) > 0.9
+    assert res.hosts_contacted <= {"data.geopf.fr"}
+    print(f"\n[ortho anneau] {mo.shape} px, {time.perf_counter() - t0:.1f} s")
+    client.close()
