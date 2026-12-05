@@ -27,6 +27,8 @@ class TerrainScene:
     * ortho : RGB uint8, résolution propre, emprise exacte `bbox.snap(res_ortho)` (donc
       légèrement plus petite que dtm/dsm).
     * mid_dems : DEM intermédiaires (anneau 0,1–quelques km), du plus fin au plus grossier.
+    * mid_ortho : orthophoto RGB uint8 basse résolution couvrant l'anneau intermédiaire (habillage
+      du relief au-delà de la zone dans les vues ; ADR 0012) ; None si non demandée.
     * warnings : avertissements d'acquisition dédoublonnés (replis, raccords, sursol absent).
     """
 
@@ -39,6 +41,7 @@ class TerrainScene:
     # DEM intermédiaires entre la scène proche et `far_dem`, du plus fin au plus grossier
     # (ex. MNS LiDAR 5 m sur 2 km). Cascade de rendu = (*mid_dems, far_dem). ADR 0006.
     mid_dems: tuple[Raster, ...] = ()
+    mid_ortho: Raster | None = None  # ortho basse résolution de l'anneau intermédiaire (ADR 0012)
     warnings: tuple[str, ...] = ()  # avertissements d'acquisition (replis, trous, sursol absent)
 
     def __post_init__(self) -> None:
