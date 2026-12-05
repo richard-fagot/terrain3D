@@ -40,11 +40,16 @@ Le parcours complet, dans l'ordre :
    régler les dimensions, la rotation et la couleur, puis cliquer sur la carte. L'altitude est prise
    sur le MNT.
 5. **Analyser.** Choisir éventuellement l'objet de la carte de chaleur, puis cliquer sur « Analyser
-   l'impact visuel ». Les résultats (panoramas, métriques, carte de chaleur, avertissements)
+   l'impact visuel ». Les résultats (vues humaines avant/après, métriques, carte de chaleur, avertissements)
    apparaissent sous « Résultats », avec les téléchargements (GLB, OBJ, GeoTIFF, script Blender,
    `rapport.html`, `session.json`).
 6. **Sauvegarder la session.** « Enregistrer la session (JSON) » télécharge le fichier, qui peut
    ensuite être rechargé ou donné à la ligne de commande (`--session`).
+
+Le panneau « Vue et relief » (barre latérale) choisit le relief (« Sol nu » par défaut, ou « Avec
+arbres et bâti (MNS) »), le champ vertical de la vue (−20° à +25° par défaut) et la marge latérale
+autour du secteur (5°). Chaque vue « Avant » / « Après » s'affiche en pleine largeur, avec un
+bouton « Télécharger la vue (après) ».
 
 Points de vigilance :
 
@@ -77,6 +82,10 @@ Exemple complet avec la session fournie dans le dépôt, `examples/session_zone_
 uv run vueterrain session show examples/session_zone_test.json
 uv run vueterrain run --session examples/session_zone_test.json --heatmap abri
 ```
+
+Options de vue : `--relief {sol,sursol}` (défaut `sol` : MNT seul, arbres et bâti ignorés ;
+`sursol` : MNS), `--view-el-min`, `--view-el-max`, `--view-margin` (degrés, sur `analyze` et `run` ;
+`--relief` aussi sur `generate`). Valeurs invalides : code 2.
 
 La première commande ne touche pas au réseau. La seconde télécharge les données au premier
 lancement, puis écrit les sorties dans `out/zone_test_run/` (indiqué par la session). Options

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -271,3 +272,73 @@ def test_ui_command_builds_streamlit_invocation(
     calls.clear()
     cli.main(["ui"])
     assert "--server.port" not in calls[0] and "--server.headless" not in calls[0]
+
+
+def test_relief_and_view_options_parsed() -> None:
+    p = cli.build_parser()
+    a = p.parse_args(["analyze", "--session", "s.json"])
+    assert (a.relief, a.view_el_min_deg, a.view_el_max_deg, a.view_margin_deg) == (
+        "sol",
+        -20.0,
+        25.0,
+        5.0,
+    )
+    a = p.parse_args(
+        ["run", "--session", "s", "--relief", "sursol", "--view-el-min", "-30",
+         "--view-el-max", "40", "--view-margin", "10"]
+    )  # fmt: skip
+    opt = cli._options(a)
+    assert (opt.relief, opt.view_el_min_deg, opt.view_el_max_deg, opt.view_margin_deg) == (
+        "sursol",
+        -30.0,
+        40.0,
+        10.0,
+    )
+    g = p.parse_args(["generate", "--bbox", "0,0,1,1", "--out", "o", "--relief", "sursol"])
+    assert cli._options(g).relief == "sursol" and cli._options(g).effective_mid_surface is None
+    assert cli._options(p.parse_args(["generate", "--out", "o"])).effective_mid_surface == "dtm"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--view-el-min", "5"],
+        ["--view-el-max", "-1"],
+        ["--view-el-min", "-90"],
+        ["--view-margin", "-2"],
+    ],
+)
+def test_invalid_view_options_exit_2(
+    extra: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc = cli.main(["analyze", "--session", str(_session_file(tmp_path)), *extra])
+    assert rc == 2
+    assert "erreur" in capsys.readouterr().err
+
+
+def test_help_explains_relief(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["analyze", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "sol = relief du sol seul (MNT)" in out and "sursol = MNS" in out
+    assert "--view-el-min" in out
+
+
+def test_options_transmitted_to_analyze(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    f = _session_file(tmp_path)
+    seen: dict[str, Any] = {}
+
+    def fake_analyze(session, scene, out, progress=None, **kw):  # type: ignore[no-untyped-def]
+        seen.update(kw)
+        raise cli.UsageError("stop")
+
+    monkeypatch.setattr(pl, "analyze", fake_analyze)
+    rc = cli.main(["analyze", "--session", str(f), "--relief", "sursol", "--view-margin", "12"])
+    assert rc == 2
+    assert seen["options"].relief == "sursol" and seen["options"].view_margin_deg == 12.0
+
+
+def test_invalid_relief_choice_exit_2(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as e:
+        cli.main(["analyze", "--session", str(_session_file(tmp_path)), "--relief", "foret"])
+    assert e.value.code == 2

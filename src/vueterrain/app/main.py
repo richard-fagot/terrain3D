@@ -55,6 +55,7 @@ def init_state() -> None:
         "gen_key": None,
         "ana": None,
         "ana_key": None,
+        "ana_opts": None,
         "hm_overlay": None,
         "hm_overlay_key": None,
         "zip_cache": {},
@@ -107,11 +108,17 @@ def flash(kind: str, msg: str) -> None:
 def invalidate_results() -> None:
     ss.ana = None
     ss.ana_key = None
+    ss.ana_opts = None
 
 
 def current_session() -> Session:
     s: Session = ss.session
     return s
+
+
+RELIEF_SOL = "Sol nu (relief du terrain)"
+RELIEF_SURSOL = "Avec arbres et bâti (MNS)"
+RELIEF_LABELS = {RELIEF_SOL: "sol", RELIEF_SURSOL: "sursol"}
 
 
 def options() -> pl.PipelineOptions:
@@ -121,6 +128,10 @@ def options() -> pl.PipelineOptions:
         max_error_m=None if auto else float(ss.get("adv_err", 0.5)),
         near_radius_m=None if auto else float(ss.get("adv_near", 60.0)),
         mid_radius_m=None if ss.get("adv_mid", True) else 0.0,
+        relief=RELIEF_LABELS.get(str(ss.get("relief_label", RELIEF_SOL)), "sol"),
+        view_el_min_deg=float(ss.get("view_el_min", pl.DEFAULT_VIEW_EL_MIN_DEG)),
+        view_el_max_deg=float(ss.get("view_el_max", pl.DEFAULT_VIEW_EL_MAX_DEG)),
+        view_margin_deg=float(ss.get("view_margin", pl.DEFAULT_VIEW_MARGIN_DEG)),
     )
 
 
@@ -326,6 +337,36 @@ def add_object(x: float, y: float) -> None:
 # ---------------------------------------------------------------------------------------------
 # Panneaux
 # ---------------------------------------------------------------------------------------------
+def view_panel() -> None:
+    """Relief et champ de la vue humaine (ADR 0011) : alimentent `options()`."""
+    st.subheader("Vue et relief")
+    st.radio(
+        "Relief",
+        list(RELIEF_LABELS),
+        key="relief_label",
+        help=(
+            "Sol nu : relief du sol seul (MNT), arbres et bâti ignorés pour la vue et le score. "
+            "Avec arbres et bâti : MNS (canopée et toits)."
+        ),
+    )
+    c1, c2 = st.columns(2)
+    c1.number_input(
+        "Bas (°)", -60.0, -1.0, pl.DEFAULT_VIEW_EL_MIN_DEG, 1.0, key="view_el_min", format="%.0f"
+    )
+    c2.number_input(
+        "Haut (°)", 1.0, 60.0, pl.DEFAULT_VIEW_EL_MAX_DEG, 1.0, key="view_el_max", format="%.0f"
+    )
+    st.caption("Champ vertical de la vue : de -60° à 0° en bas, de 0° à +60° en haut.")
+    st.slider(
+        "Marge latérale autour du secteur (°)",
+        0.0,
+        30.0,
+        pl.DEFAULT_VIEW_MARGIN_DEG,
+        1.0,
+        key="view_margin",
+    )
+
+
 def sidebar() -> None:
     with st.sidebar:
         st.header("Réglages")
@@ -348,6 +389,7 @@ def sidebar() -> None:
             format_func=lambda k: bms[k].label,
         )
         st.text_input("Dossier de sortie", key="out_dir")
+        view_panel()
         with st.expander("Avancé"):
             st.checkbox(
                 "Maillage automatique (erreur 1,0 m au-delà de 400 m de côté, sinon 0,5 m)",
@@ -582,6 +624,19 @@ def download_buttons(prefix: str) -> None:
         p = files.get(name)
         if p is not None and Path(p).is_file():
             put(label, file_bytes(Path(p)), name, mime, name.split(".")[0])
+    if ana is not None:
+        ids = [v.id for v in ana.viewpoints]
+        vp = ss.get("result_vp") if ss.get("result_vp") in ids else (ids[0] if ids else None)
+        frames = getattr(ana, "view_frames", {}).get(vp, [])
+        vp_after = ana.files.get(f"vue_apres{frames[0].suffix}:{vp}") if frames else None
+        if vp_after is not None and Path(vp_after).is_file():
+            put(
+                "Télécharger la vue (après)",
+                file_bytes(Path(vp_after)),
+                Path(vp_after).name,
+                "image/png",
+                "vue_apres",
+            )
     out_dir = gen.out_dir if gen is not None else (ana.out_dir if ana is not None else None)
     if out_dir is not None and Path(out_dir).is_dir():
         ck_all = (ss.gen_key, "all", ss.ana_key)
@@ -699,7 +754,7 @@ def run_analysis_ui() -> None:
     except Exception as e:
         st.error(f"Échec de l'analyse : {type(e).__name__} : {e}")
         return
-    ss.ana, ss.ana_key = res, key
+    ss.ana, ss.ana_key, ss.ana_opts = res, key, options()
     flash("success", "Analyse terminée.")
     st.rerun()  # la heatmap doit apparaître sur la carte, construite avant ce panneau
 
@@ -724,6 +779,31 @@ def analysis_panel() -> None:
         )
 
 
+def show_views(res: Any, vp: str, opt: pl.PipelineOptions | None = None) -> None:
+    """Vue humaine (ADR 0011) du point de vue `vp` : avant puis après en pleine largeur."""
+    frames = getattr(res, "view_frames", {}).get(vp, [])
+    if not frames:
+        return
+    st.subheader("Vue depuis le point de vue")
+    relief = getattr(res, "relief", "sol")
+    opt = opt or options()
+    relief_txt = "sol nu (MNT)" if relief == "sol" else "avec arbres et bâti (MNS)"
+    for fr in frames:
+        info = (
+            f"secteur {fr.az_start_deg:.0f}°–{fr.az_start_deg + fr.az_span_deg:.0f}° "
+            f"({fr.az_span_deg:.0f}° de large, nord L93), champ vertical "
+            f"{opt.view_el_min_deg:+.0f}° à {opt.view_el_max_deg:+.0f}°, relief : {relief_txt}"
+        )
+        for kind, cap in (("avant", "Avant"), ("apres", "Après (avec objets)")):
+            p = res.files.get(f"vue_{kind}{fr.suffix}:{vp}")
+            if p is not None:
+                st.image(str(p), caption=f"{cap} — {info}", width="stretch")
+        p = res.files.get(f"vue_diff{fr.suffix}:{vp}")
+        if p is not None:
+            with st.expander("Différence (objets surlignés)"):
+                st.image(str(p), caption=info, width="stretch")
+
+
 def render_results() -> None:
     gen, res = ss.gen, ss.ana
     if gen is None and res is None:
@@ -741,17 +821,7 @@ def render_results() -> None:
     if res is not None:
         ids = [v.id for v in res.viewpoints]
         vp = st.selectbox("Point de vue", ids, key="result_vp") if len(ids) > 1 else ids[0]
-        # Vues humaines par secteur (ADR 0011) ; branchement détaillé : passe UI
-        for fr in getattr(res, "view_frames", {}).get(vp, []):
-            c1, c2 = st.columns(2)
-            for col, kind, cap in ((c1, "avant", "Avant"), (c2, "apres", "Après (avec objets)")):
-                p = res.files.get(f"vue_{kind}{fr.suffix}:{vp}")
-                if p is not None:
-                    col.image(str(p), caption=cap, use_container_width=True)
-            p = res.files.get(f"vue_diff{fr.suffix}:{vp}")
-            if p is not None:
-                with st.expander("Objets surlignés"):
-                    st.image(str(p), use_container_width=True)
+        show_views(res, vp, ss.get("ana_opts"))
         st.subheader("Métriques")
         st.dataframe(pl.metrics_rows(res), hide_index=True, use_container_width=True)
         for o in res.objects:

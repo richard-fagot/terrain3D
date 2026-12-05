@@ -2,7 +2,7 @@
 
 VueTerrain produit un terrain 3D texturé à partir des données ouvertes de l'IGN (MNT et MNS
 LiDAR HD, orthophotographie) et mesure l'impact visuel d'un objet (abri, cabane, poteau,
-portique…) depuis un ou plusieurs points de vue. Il calcule un panorama à 360° avec et sans
+portique…) depuis un ou plusieurs points de vue. Il calcule une vue humaine du secteur d'intérêt avec et sans
 l'objet, les métriques d'emprise et de masquage, une carte de chaleur des emplacements les moins
 gênants, et un rapport HTML.
 
@@ -33,7 +33,7 @@ et des bibliothèques JavaScript depuis des CDN. Voir la section « Hôtes rése
   et ortho, `metadata.json`, script `import_blender.py`.
 - **Horizon lointain** : profil d'horizon sur 3600 azimuts, corrigé de la courbure terrestre et
   de la réfraction (k = 0,13), exporté en CSV et en PNG.
-- **Panoramas** : référence, avec objets, différence surlignée, zoom sur le secteur d'intérêt.
+- **Vues humaines** : par secteur d'intérêt, avant, après (avec objets) et différence surlignée.
 - **Objets paramétriques** (boîte, cylindre) et maillages glTF/OBJ importés.
 - **Métriques d'impact** par objet et point de vue : angle solide, emprise angulaire,
   pourcentage de paysage et de ligne d'horizon masqués, score 0–100 pondéré par secteur (ADR 0004).
@@ -167,6 +167,16 @@ Le panneau « Avancé » de la barre latérale règle le maillage et les donnée
 La limite de surface (« Côté max de la zone », de 50 à 5 000 m, 500 m par défaut) est dans
 « Réglages ». Au-delà de 500 m, le temps de calcul et la mémoire augmentent fortement.
 
+### Vue et relief
+
+Le panneau « Vue et relief » de la barre latérale règle l'analyse (ADR 0011) :
+
+- **Relief** : « Sol nu (relief du terrain) » (défaut, MNT : arbres et bâti ignorés pour la vue et
+  le score) ou « Avec arbres et bâti (MNS) ». Changer le relief invalide les résultats ; la scène
+  est réacquise si l'anneau intermédiaire diffère (MNT ou MNS).
+- **Champ vertical** : « Bas » (−60 à −1°, défaut −20°) et « Haut » (1 à 60°, défaut +25°).
+- **Marge latérale** autour du secteur : 0 à 30° (défaut 5°).
+
 ### Analyse et résultats
 
 Sous « Impact visuel », choisir éventuellement l'objet de la carte de chaleur puis cliquer sur
@@ -177,14 +187,16 @@ Les résultats s'affichent sous « Résultats » :
 
 - **Avertissements** (dépliés) : replis, trous comblés, points de vue hors grille, et
   l'avertissement « sous la canopée » décrit ci-dessous ;
-- **vues humaines** (une par secteur d'intérêt) : « Avant », « Après (avec objets) » et, repliée,
-  « Objets surlignés » (un menu « Point de vue » apparaît s'il y en a plusieurs) ;
+- **vues humaines** (une par secteur d'intérêt, pour le point de vue choisi) : « Avant » puis
+  « Après (avec objets) » l'une sous l'autre en pleine largeur, et, repliée, « Différence » ; la
+  légende donne le secteur, le champ vertical et le mode de relief (un menu « Point de vue »
+  apparaît s'il y en a plusieurs) ;
 - **Métriques** : une ligne par objet et point de vue, et le score moyen pondéré ;
 - **Carte de chaleur** : meilleure position **dans le secteur d'intérêt** (score validé), puis la
   meilleure position globale avec la mention « hors secteur » si elle n'est pas dans le secteur, et
   image dans un panneau repliable ;
-- **Téléchargements** : GLB, OBJ (zip), GeoTIFF (zip), `import_blender.py`, `rapport.html` et
-  `session.json`. « Tout télécharger (zip) » ne contient que les fichiers produits par le dernier
+- **Téléchargements** : GLB, OBJ (zip), GeoTIFF (zip), `import_blender.py`, la vue « après » du
+  point de vue affiché (PNG), `rapport.html` et `session.json`. « Tout télécharger (zip) » ne contient que les fichiers produits par le dernier
   passage (génération et analyse de la session courante), pas ceux d'analyses antérieures restées
   dans le dossier de sortie partagé.
 
@@ -194,7 +206,7 @@ marqueur vert distinct (étoile), sans doublon.
 
 ### Avertissement « sous la canopée »
 
-Si la différence MNS − MNT au point de vue dépasse la hauteur d'œil (arbre, haie ou bâti sous le
+En relief « Avec arbres et bâti » seulement : si la différence MNS − MNT au point de vue dépasse la hauteur d'œil (arbre, haie ou bâti sous le
 point de vue), un avertissement le signale : dans la section « Résultats » de l'interface, et sur
 stderr avec la CLI. Le panorama est alors partiellement masqué : déplacer le point de vue ou
 relever la hauteur d'œil. Le même chiffre est écrit dans `metadata.json` (`dsm_minus_dtm_m`).
@@ -257,6 +269,15 @@ Options propres à `analyze` et `run` :
 - `--out DIR` : dossier de sortie (défaut : `output_dir` de la session, `out` si absent).
 - `--heatmap OBJ_ID` : carte de chaleur pour cet objet (identifiant de la session, par exemple `abri`).
 - `--panoramax` : contrôle par photo 360° Panoramax (réseau).
+
+Relief et vue humaine (`--relief` aussi sur `generate`, car il change l'anneau intermédiaire) :
+
+- `--relief {sol,sursol}` (défaut `sol`) : sol = relief du sol seul (MNT), arbres et bâti ignorés
+  pour la vue et le score ; sursol = MNS.
+- `--view-el-min DEG` (défaut −20), `--view-el-max DEG` (défaut 25) : champ vertical de la vue
+  (min < 0 < max, ±60°). `--view-margin DEG` (défaut 5) : marge autour du secteur.
+- Valeurs invalides : code de retour 2. Ces réglages ne sont pas enregistrés dans la session JSON
+  (le modèle `Session` ne les porte pas) ; les repasser à chaque commande.
 
 Options propres à `session new` : `--out FICHIER` (obligatoire), `--output-dir DIR` (dossier de
 sortie consigné dans la session). `session show` accepte `--json`.

@@ -379,3 +379,76 @@ def test_heatmap_summary_and_markers_prefer_best_in_sector(
     assert len(tips) == 3
     assert sum("Meilleure dans le secteur" in t for t in tips) == 1
     assert sum("hors secteur" in t for t in tips) == 2
+
+
+def _setup_analysis(at: AppTest) -> None:
+    apply_bbox(at, BBOX_100)
+    at.radio(key="mode").set_value("Point de vue").run()
+    at.number_input(key="vp_x").set_value(550050.0)
+    at.number_input(key="vp_y").set_value(6237750.0)
+    at.button(key="btn_add_vp").click().run()
+    at.radio(key="mode").set_value("Objet").run()
+    at.number_input(key="obj_x").set_value(550050.0)
+    at.number_input(key="obj_y").set_value(6237722.0)
+    at.button(key="btn_add_obj").click().run()
+    at.button(key="btn_generate").click().run()
+
+
+def test_view_relief_controls_and_options(fake: FakeAcquire, tmp_path: Path) -> None:
+    at = new_app(tmp_path)
+    assert at.radio(key="relief_label").value == "Sol nu (relief du terrain)"
+    assert at.radio(key="relief_label").options == [
+        "Sol nu (relief du terrain)",
+        "Avec arbres et bâti (MNS)",
+    ]
+    assert at.number_input(key="view_el_min").value == -20.0
+    assert at.number_input(key="view_el_max").value == 25.0
+    assert at.slider(key="view_margin").value == 5.0
+    at.radio(key="relief_label").set_value("Avec arbres et bâti (MNS)").run()
+    at.number_input(key="view_el_min").set_value(-30.0)
+    at.number_input(key="view_el_max").set_value(40.0).run()
+    at.slider(key="view_margin").set_value(12.0).run()
+    assert not at.exception
+    _setup_analysis(at)
+    at.button(key="btn_analyze").click().run()
+    assert not at.exception and not at.error
+    o = at.session_state["ana_opts"]
+    assert (o.relief, o.view_el_min_deg, o.view_el_max_deg, o.view_margin_deg) == (
+        "sursol",
+        -30.0,
+        40.0,
+        12.0,
+    )
+    assert at.session_state["ana"].relief == "sursol"
+
+
+def test_changing_relief_invalidates_results(fake: FakeAcquire, tmp_path: Path) -> None:
+    at = new_app(tmp_path)
+    _setup_analysis(at)
+    at.button(key="btn_analyze").click().run()
+    assert not at.exception and not at.error
+    key = at.session_state["ana_key"]
+    assert at.session_state["ana"].relief == "sol"
+    at.radio(key="relief_label").set_value("Avec arbres et bâti (MNS)").run()
+    at.button(key="btn_analyze").click().run()
+    assert not at.exception and not at.error
+    assert at.session_state["ana_key"] != key
+    assert at.session_state["ana"].relief == "sursol"
+    assert fake.calls == 2  # anneau intermédiaire différent -> nouvelle scène
+
+
+def test_results_show_human_views_and_download(fake: FakeAcquire, tmp_path: Path) -> None:
+    at = new_app(tmp_path)
+    _setup_analysis(at)
+    at.button(key="btn_analyze").click().run()
+    assert not at.exception and not at.error
+    ana = at.session_state["ana"]
+    assert ana.view_frames["pv1"]
+    caps = [c for i in at.get("image") for c in i.captions]
+    avant = [c for c in caps if c.startswith("Avant")]
+    apres = [c for c in caps if c.startswith("Après")]
+    assert avant and apres and "relief : sol nu" in avant[0] and "-20° à +25°" in avant[0]
+    assert caps.index(avant[0]) < caps.index(apres[0])
+    assert "Télécharger la vue (après)" in [b.label for b in at.get("download_button")]
+    txt = " ".join(str(e.value) for e in [*at.markdown, *at.caption])
+    assert "360" not in txt and "zoom" not in txt.lower()

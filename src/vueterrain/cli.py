@@ -158,12 +158,21 @@ def make_progress(stream: Any = None) -> Callable[[str, float], None]:
 
 
 def _options(args: argparse.Namespace) -> pl.PipelineOptions:
-    return pl.PipelineOptions(
-        max_side_m=args.max_side_m,
-        far_radius_m=args.far_radius_m,
-        far_resolution_m=args.far_resolution_m,
-        with_ortho=not args.no_ortho,
-    )
+    """Options de pipeline ; valeurs invalides (relief, champ vertical, marge) -> UsageError."""
+    kw: dict[str, Any] = {}
+    for name in ("relief", "view_el_min_deg", "view_el_max_deg", "view_margin_deg"):
+        if hasattr(args, name):
+            kw[name] = getattr(args, name)
+    try:
+        return pl.PipelineOptions(
+            max_side_m=args.max_side_m,
+            far_radius_m=args.far_radius_m,
+            far_resolution_m=args.far_resolution_m,
+            with_ortho=not args.no_ortho,
+            **kw,
+        )
+    except ValueError as e:
+        raise UsageError(str(e)) from None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -331,6 +340,51 @@ def _add_limits(p: argparse.ArgumentParser) -> None:
     g.add_argument("--no-ortho", action="store_true", help="ne pas télécharger l'orthophoto")
 
 
+RELIEF_HELP = (
+    "relief : sol = relief du sol seul (MNT), arbres et bâti ignorés pour la vue et le score ; "
+    "sursol = MNS (arbres et bâti inclus). Défaut : sol"
+)
+
+
+def _add_relief(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("relief")
+    g.add_argument(
+        "--relief",
+        choices=["sol", "sursol"],
+        default=pl.DEFAULT_RELIEF,
+        help=RELIEF_HELP,
+    )
+
+
+def _add_view(p: argparse.ArgumentParser) -> None:
+    _add_relief(p)
+    g = p.add_argument_group("vue humaine du secteur")
+    g.add_argument(
+        "--view-el-min",
+        dest="view_el_min_deg",
+        type=float,
+        default=pl.DEFAULT_VIEW_EL_MIN_DEG,
+        metavar="DEG",
+        help="bas du champ vertical de la vue, < 0, ≥ -60 (défaut %(default)g)",
+    )
+    g.add_argument(
+        "--view-el-max",
+        dest="view_el_max_deg",
+        type=float,
+        default=pl.DEFAULT_VIEW_EL_MAX_DEG,
+        metavar="DEG",
+        help="haut du champ vertical de la vue, > 0, ≤ 60 (défaut %(default)g)",
+    )
+    g.add_argument(
+        "--view-margin",
+        dest="view_margin_deg",
+        type=float,
+        default=pl.DEFAULT_VIEW_MARGIN_DEG,
+        metavar="DEG",
+        help="marge latérale autour du secteur, ≥ 0 (défaut %(default)g)",
+    )
+
+
 def _add_scene_inputs(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("zone, points de vue et objets")
     g.add_argument("--session", metavar="FICHIER", help="session JSON de départ")
@@ -379,6 +433,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_scene_inputs(g)
     _add_limits(g)
     g.add_argument("--out", required=True, metavar="DIR", help="dossier de sortie")
+    _add_relief(g)
     g.set_defaults(func=cmd_generate)
 
     a = sub.add_parser("analyze", help="analyser l'impact visuel des objets d'une session")
@@ -387,6 +442,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--out", metavar="DIR", help="dossier de sortie (défaut : output_dir)")
     a.add_argument("--panoramax", action="store_true", help="contrôle par photo 360° Panoramax")
     _add_limits(a)
+    _add_view(a)
     a.set_defaults(func=cmd_analyze)
 
     r = sub.add_parser("run", help="tout enchaîner : terrain, exports, analyse, rapport")
@@ -395,6 +451,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--out", metavar="DIR", help="dossier de sortie (défaut : output_dir)")
     r.add_argument("--panoramax", action="store_true", help="contrôle par photo 360° Panoramax")
     _add_limits(r)
+    _add_view(r)
     r.set_defaults(func=cmd_run)
 
     u = sub.add_parser("ui", help="lancer l'interface Streamlit (sans télémétrie)")
