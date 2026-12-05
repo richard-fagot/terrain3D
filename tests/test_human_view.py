@@ -235,8 +235,211 @@ def test_ground_ortho_recolors_above_ground_only(hedge_scene) -> None:
     sc = replace(hedge_scene, ortho=Raster(rgb, GeoTransform(-50.0, 50.0, 0.2)))
     g = ground_ortho(sc)
     inner = (np.abs(X) <= 14) & (Y >= -10.6) & (Y <= -9.4)
-    assert np.abs(g.data[inner].astype(int) - (40, 160, 40)).max() <= 2
+    assert np.abs(g.data[inner].astype(int) - (40, 160, 40)).max() <= 25  # + texture
     far = (np.abs(X) > 16) | (Y < -12) | (Y > -8)
     np.testing.assert_array_equal(g.data[far], rgb[far])  # le sol est intact
     assert bare_earth_scene(sc).ortho is not None
     assert bare_earth_scene(sc, recolor_ortho=False).ortho is sc.ortho
+
+
+# ------------------------------------------------------------------- objets, vue partielle
+def _box_at(az_deg: float, dist: float = 20.0, w: float = 1.0) -> SceneObject:
+    a = math.radians(az_deg)
+    return SceneObject(
+        "o",
+        ObjectShape.BOX,
+        x=dist * math.sin(a),
+        y=dist * math.cos(a),
+        width=w,
+        depth=1.0,
+        height=3.0,
+        base_z=0.0,
+    )
+
+
+@pytest.fixture(scope="module")
+def flat_scene():
+    return synthetic.make_scene(synthetic.flat(Bbox.around(0.0, 0.0, 60.0), 0.5))
+
+
+@pytest.mark.parametrize(
+    ("az_obj", "az0", "span", "w"),
+    [
+        (13.8, 337.0, 56.0, 1.0),  # au-delà du nord, span ne divisant pas 360
+        (10.0, 340.0, 70.0, 1.0),
+        (350.0, 340.0, 70.0, 1.0),  # avant le nord
+        (200.0, 150.0, 70.0, 1.0),  # ouest (atan2 < 0)
+        (200.0, 150.0, 100.0, 1.0),
+        (200.0, 150.0, 90.0, 1.0),
+        (300.0, 250.0, 56.0, 1.0),
+        (337.0, 337.0, 56.0, 4.0),  # à cheval sur le bord gauche du cadrage
+        (33.0, 337.0, 56.0, 4.0),  # à cheval sur le bord droit
+        (150.0, 150.0, 100.0, 4.0),  # à cheval sur le bord gauche, à l'ouest... du sud
+        (100.0, 337.0, 56.0, 1.0),  # hors cadrage
+    ],
+)
+def test_partial_composite_matches_full(
+    flat_scene, az_obj: float, az0: float, span: float, w: float
+) -> None:
+    """Objets composités sur une vue partielle = colonnes du 360° recadré, quel que soit
+    le cadrage (span ne divisant pas 360, passage par le nord, objet à cheval)."""
+    r = RayMarchRenderer()
+    res = 0.1
+    obj = _box_at(az_obj, w=w)
+    full = PanoramaSpec(res, res, -10.0, 10.0)
+    part = PanoramaSpec(res, res, -10.0, 10.0, az_start_deg=az0, az_span_deg=span)
+    fb = r.composite_objects(r.render(flat_scene, vp0(), full), flat_scene, vp0(), [obj], False)
+    pb = r.composite_objects(r.render(flat_scene, vp0(), part), flat_scene, vp0(), [obj], False)
+    c0 = int(round(az0 / res))
+    cols = np.mod(np.arange(c0, c0 + part.width), full.width)
+    np.testing.assert_array_equal(pb.ids, fb.ids[:, cols])
+    np.testing.assert_allclose(pb.depth, fb.depth[:, cols], rtol=1e-6)
+    inside = (az_obj - az0) % 360.0 < span
+    if inside:
+        assert (pb.ids >= SurfaceClass.OBJECT_BASE).any()
+
+
+def test_view_after_differs_from_before_and_matches_full(hill_scene) -> None:
+    """Intégration : vue humaine partielle colorée (cadrage d'un secteur 150°+100° et
+    337°+56°) ; l'objet visible change la vue, ses pixels = ceux du 360° recadré."""
+    from vueterrain.viewshed.render import NATURAL_STYLE
+
+    r = RayMarchRenderer(style=NATURAL_STYLE)
+    for az_obj, sector in ((175.0, Sector(150.0, 250.0)), (10.0, Sector(340.0, 30.0))):
+        v = vp0(sectors=(sector,))
+        (fr,) = view_frames(v, 3.0, 180.0)
+        spec = view_spec(fr, res_deg=0.25)
+        full = PanoramaSpec(0.25, 0.25, spec.el_min_deg, spec.el_max_deg)
+        obj = _box_at(az_obj, dist=8.0)
+        before = r.render(hill_scene, v, spec)
+        after = r.composite_objects(before, hill_scene, v, [obj])
+        assert before.color is not None and after.color is not None
+        assert (after.ids >= SurfaceClass.OBJECT_BASE).any()
+        assert not np.array_equal(before.color, after.color)
+        f_after = r.composite_objects(r.render(hill_scene, v, full), hill_scene, v, [obj])
+        c0 = int(round(spec.az_start_deg / 0.25))
+        cols = np.mod(np.arange(c0, c0 + spec.width), full.width)
+        np.testing.assert_array_equal(after.ids, f_after.ids[:, cols])
+
+
+def test_heatmap_rejects_partial_reference(flat_scene) -> None:
+    """La carte de chaleur projette sur un tour complet : une référence partielle est refusée."""
+    r = RayMarchRenderer()
+    part = PanoramaSpec(0.5, 0.5, -10.0, 10.0, az_start_deg=337.0, az_span_deg=56.0)
+    ref = r.render(flat_scene, vp0(), part)
+    tpl = SceneObject("abri", ObjectShape.BOX, 0.0, 20.0, height=2.0, width=2.0, depth=2.0)
+    with pytest.raises(ValueError, match="360"):
+        ProjectionHeatmapComputer(renderer=r).compute(
+            flat_scene, tpl, [vp0()], [ref], ImpactParams(), step_m=5.0
+        )
+
+
+def test_metrics_partial_view_az_extent(flat_scene) -> None:
+    """Étendue azimutale sur une vue partielle : linéaire (pas de repliement sur la largeur)."""
+    from vueterrain.viewshed.metrics import ReferenceStats
+
+    r, ev = RayMarchRenderer(), PanoramaImpactEvaluator()
+    part = PanoramaSpec(0.5, 0.5, -10.0, 10.0, az_start_deg=337.0, az_span_deg=56.0)
+    objs = [_box_at(338.0, dist=10.0), _box_at(32.0, dist=10.0)]
+    ref = r.render(flat_scene, vp0(), part)
+    after = r.composite_objects(ref, flat_scene, vp0(), objs, with_color=False)
+    mask = after.ids >= SurfaceClass.OBJECT_BASE  # deux pièces, une à chaque bord
+    stats = ReferenceStats.from_reference(ref, vp0(), ImpactParams())
+    m = ev.evaluate_mask(mask, "o", "P", stats, ImpactParams())
+    assert m.az_extent_deg > 50.0
+
+
+def test_view_title_no_duplicate_eye_height() -> None:
+    from vueterrain.analysis.run import _view_title
+
+    fr = ViewFrame(337.0, 56.0, Sector(340.0, 30.0))
+    t = _view_title(vp0(label="terrasse (œil 1,10 m)"), fr, "sol")
+    assert t.count("œil") == 1 and "1,10 m" in t
+    t = _view_title(vp0(label="terrasse"), fr, "sol")
+    assert "œil à 1,10 m" in t and "340°–30°" in t
+
+
+def test_human_view_band_scales_with_width(hill_scene) -> None:
+    """Bandeau (titre, attributions) lisible une fois l'image réduite à ~1100 px."""
+    from vueterrain.analysis.images import VIEW_BAND_BG, human_view_image
+    from vueterrain.viewshed.render import NATURAL_STYLE
+
+    r = RayMarchRenderer(style=NATURAL_STYLE)
+    heights = {}
+    for res_deg in (0.1, 0.05):  # 900 px et 1800 px de large
+        spec = view_spec(ViewFrame(130.0, 90.0), -5.0, 5.0, res_deg=res_deg)
+        buf = r.render(hill_scene, vp0(), spec)
+        img = np.asarray(human_view_image(buf, "titre", ["© IGN – Licence Ouverte Etalab 2.0"]))
+        band = img[spec.height :, : spec.width // 3]
+        ink = (np.abs(band.astype(int) - VIEW_BAND_BG).sum(-1) > 60).any(1)
+        rows = np.nonzero(ink)[0]
+        last = rows[-1]
+        start = last
+        while start - 1 in rows:
+            start -= 1
+        heights[spec.width] = (last - start + 1, last + 1 - 0)
+    (h_small, _), (h_big, _) = heights[900], heights[1800]
+    assert h_big >= 1.4 * h_small  # police ∝ largeur au-delà de ~1100 px
+    assert h_big * 1100 / 1800 >= 7  # ≥ 7 px de haut une fois affichée à 1100 px
+
+
+def test_ground_ortho_fill_is_neutral_without_blotches(hedge_scene) -> None:
+    """Sous toits/houppiers : couleur de sol médiane locale (pas de bavure d'un liseré clair
+    voisin par plus proche voisin), légère texture, pas de tache."""
+    from dataclasses import replace
+
+    from vueterrain.domain import GeoTransform, Raster
+    from vueterrain.viewshed.view import ground_ortho
+
+    grass = np.array([60, 140, 50])
+    rng = np.random.default_rng(0)
+    rgb = np.clip(grass + rng.normal(0, 6, (500, 500, 3)), 0, 255).astype(np.uint8)
+    X, Y = np.meshgrid(-50 + 0.2 * (np.arange(500) + 0.5), 50 - 0.2 * (np.arange(500) + 0.5))
+    hedge = (np.abs(X) <= 15) & (Y >= -11) & (Y <= -9)
+    rgb[hedge] = (200, 30, 30)
+    strip = (np.abs(X) <= 15) & (Y > -8.4) & (Y <= -7.6)  # liseré clair (gravier, mur)
+    rgb[strip] = (240, 240, 235)
+    sc = replace(hedge_scene, ortho=Raster(rgb, GeoTransform(-50.0, 50.0, 0.2)))
+    g = ground_ortho(sc).data.astype(float)
+    inner = (np.abs(X) <= 14) & (Y >= -11.4) & (Y <= -8.6)
+    fill = g[inner]
+    assert np.abs(fill.mean(axis=0) - grass).max() <= 12  # teinte du sol environnant
+    assert np.abs(fill - grass).max() <= 45  # aucune tache claire (gravier propagé)
+    lum = fill.mean(axis=1)
+    assert 0.5 <= lum.std() <= 12  # texture légère, ni aplat ni bruit fort
+    # le liseré clair bordant le toit (débord de toiture, mur, ombre) est aussi neutralisé
+    assert np.abs(g[strip].mean(axis=0) - grass).max() <= 12
+    assert np.abs(g[strip] - grass).max() <= 45
+    out = ~((np.abs(X) <= 15.9) & (Y >= -11.9) & (Y <= -7.3))  # (+ frange d'un pixel)
+    np.testing.assert_array_equal(g[out], rgb[out].astype(float))  # sol intact
+
+
+def test_natural_style_near_ground_detail_texture() -> None:
+    """Premier plan (vue humaine) : grain de sol ancré au monde, fondu avec la distance ;
+    évite l'aplat flou d'une ortho à 20 cm vue à 2 m. Panorama d'analyse inchangé."""
+    from vueterrain.domain import GeoTransform, Raster
+    from vueterrain.viewshed.render import NATURAL_STYLE
+
+    rgb = np.zeros((600, 600, 3), np.uint8)
+    rgb[...] = (70, 120, 60)
+    sc = synthetic.make_scene(
+        synthetic.flat(Bbox.around(0.0, 0.0, 60.0), 0.5),
+        ortho=Raster(rgb, GeoTransform(-60.0, 60.0, 0.2)),
+    )
+    spec = PanoramaSpec(0.1, 0.1, -20.0, 0.0, az_start_deg=150.0, az_span_deg=40.0)
+    nat = RayMarchRenderer(style=NATURAL_STYLE)
+    a = nat.render(sc, vp0(), spec)
+    assert a.color is not None
+    lum = a.color.astype(float).mean(axis=-1)
+    el = spec.elevations()
+    near = lum[(el < -12)]  # sol à ~2-5 m
+    far = lum[(el > -1.45) & (el < -1.25)]  # sol à ~45-50 m
+    assert near.std() > 2.0 and far.std() < 1.0
+    # ancré au monde : même rendu sur un cadrage décalé (colonnes communes)
+    spec2 = PanoramaSpec(0.1, 0.1, -20.0, 0.0, az_start_deg=160.0, az_span_deg=40.0)
+    b = nat.render(sc, vp0(), spec2)
+    assert b.color is not None
+    np.testing.assert_array_equal(a.color[:, 100:], b.color[:, :300])
+    plain = RayMarchRenderer().render(sc, vp0(), spec)
+    assert plain.color is not None
+    assert plain.color.astype(float).mean(axis=-1)[el < -12].std() < 1.0

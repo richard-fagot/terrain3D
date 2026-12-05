@@ -779,6 +779,30 @@ def analysis_panel() -> None:
         )
 
 
+def view_caption(fr: Any, opt: pl.PipelineOptions, relief: str) -> str:
+    """Légende d'une vue : secteur réel (azimuts normalisés 0–360°), cadrage effectif
+    (secteur ± marge), champ vertical et relief."""
+
+    def deg(a: float) -> str:
+        return f"{round(float(a) % 360.0) % 360:d}°"
+
+    relief_txt = "sol nu (MNT)" if relief == "sol" else "avec arbres et bâti (MNS)"
+    frame = (
+        f"cadrage {deg(fr.az_start_deg)}–{deg(fr.az_start_deg + fr.az_span_deg)} "
+        f"({fr.az_span_deg:.0f}° de large"
+    )
+    if fr.sector is not None:
+        sect = f"secteur {deg(fr.sector.az_start)}–{deg(fr.sector.az_end)} (nord L93), "
+        frame += f", secteur ± {opt.view_margin_deg:g}°)"
+    else:
+        sect = ""
+        frame += ", nord L93)"
+    return (
+        f"{sect}{frame}, champ vertical {opt.view_el_min_deg:+.0f}° à "
+        f"{opt.view_el_max_deg:+.0f}°, relief : {relief_txt}"
+    )
+
+
 def show_views(res: Any, vp: str, opt: pl.PipelineOptions | None = None) -> None:
     """Vue humaine (ADR 0011) du point de vue `vp` : avant puis après en pleine largeur."""
     frames = getattr(res, "view_frames", {}).get(vp, [])
@@ -787,13 +811,8 @@ def show_views(res: Any, vp: str, opt: pl.PipelineOptions | None = None) -> None
     st.subheader("Vue depuis le point de vue")
     relief = getattr(res, "relief", "sol")
     opt = opt or options()
-    relief_txt = "sol nu (MNT)" if relief == "sol" else "avec arbres et bâti (MNS)"
     for fr in frames:
-        info = (
-            f"secteur {fr.az_start_deg:.0f}°–{fr.az_start_deg + fr.az_span_deg:.0f}° "
-            f"({fr.az_span_deg:.0f}° de large, nord L93), champ vertical "
-            f"{opt.view_el_min_deg:+.0f}° à {opt.view_el_max_deg:+.0f}°, relief : {relief_txt}"
-        )
+        info = view_caption(fr, opt, relief)
         for kind, cap in (("avant", "Avant"), ("apres", "Après (avec objets)")):
             p = res.files.get(f"vue_{kind}{fr.suffix}:{vp}")
             if p is not None:
@@ -823,7 +842,7 @@ def render_results() -> None:
         vp = st.selectbox("Point de vue", ids, key="result_vp") if len(ids) > 1 else ids[0]
         show_views(res, vp, ss.get("ana_opts"))
         st.subheader("Métriques")
-        st.dataframe(pl.metrics_rows(res), hide_index=True, use_container_width=True)
+        st.dataframe(pl.metrics_rows(res), hide_index=True, width="stretch")
         for o in res.objects:
             st.caption(f"Score moyen pondéré de {o.id} : {res.weighted_score(o.id):.1f} / 100")
         if res.heatmap is not None:
@@ -833,7 +852,7 @@ def render_results() -> None:
             hp = res.files.get(f"heatmap_png:{res.heatmap.object_id}")
             if hp is not None:
                 with st.expander("Carte de chaleur (image)"):
-                    st.image(str(hp), use_container_width=True)
+                    st.image(str(hp), width="stretch")
     st.subheader("Téléchargements")
     download_buttons("res")
 

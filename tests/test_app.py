@@ -452,3 +452,28 @@ def test_results_show_human_views_and_download(fake: FakeAcquire, tmp_path: Path
     assert "Télécharger la vue (après)" in [b.label for b in at.get("download_button")]
     txt = " ".join(str(e.value) for e in [*at.markdown, *at.caption])
     assert "360" not in txt and "zoom" not in txt.lower()
+
+
+def test_view_caption_real_sector_and_frame() -> None:
+    """Légende de la vue : secteur réel normalisé 0–360 (ex. 340°–30°) et cadrage ± marge."""
+    from vueterrain.app.main import view_caption
+    from vueterrain.domain import Sector
+    from vueterrain.viewshed.view import ViewFrame
+
+    opt = pl.PipelineOptions(view_margin_deg=3.0)
+    fr = ViewFrame(337.0, 56.0, Sector(340.0, 30.0))
+    txt = view_caption(fr, opt, "sol")
+    assert "secteur 340°–30°" in txt
+    assert "cadrage 337°–33°" in txt and "± 3°" in txt
+    assert "393" not in txt
+    txt = view_caption(ViewFrame(150.0, 70.0), opt, "sursol")
+    assert "cadrage 150°–220°" in txt and "secteur" not in txt
+
+
+def test_no_deprecated_use_container_width_in_st_calls() -> None:
+    import re
+
+    src = Path(APP).read_text(encoding="utf-8")
+    starts = [m.start() for m in re.finditer(r"st\.(?:image|dataframe|table)\(", src)]
+    calls = [src[i : src.index(")\n", i)] for i in starts]  # jusqu'à la fin de l'appel
+    assert calls and not any("use_container_width" in c for c in calls)

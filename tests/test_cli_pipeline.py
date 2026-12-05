@@ -419,3 +419,45 @@ def test_pipeline_options_validate_relief_and_view() -> None:
     with pytest.raises(ValueError):
         pl.PipelineOptions(view_el_min_deg=1.0)
     assert pl.PipelineOptions(relief="SURSOL").relief == "sursol"
+
+
+def test_analyze_updates_metadata_relief(tmp_path: Path) -> None:
+    """metadata.json reflète le relief de la DERNIÈRE analyse ; celui de la génération est
+    conservé à part (`relief_generation`)."""
+
+    def fake_export(scene, out, vps, objs, progress=None, **kw):  # type: ignore[no-untyped-def]
+        meta = tmp_path / "metadata.json"
+        meta.write_text('{"viewpoints": []}')
+        return {"metadata.json": meta}
+
+    def fake(bbox, vps=(), far=0.0, progress=None, **kw):  # type: ignore[no-untyped-def]
+        return AcquisitionResult(make_scene(100.0), [], {}, set())
+
+    s = Session(bbox=BBOX, viewpoints=[pl.make_viewpoint("pv1", 550050.0, 6237750.0, 1.1)])
+    opt = pl.PipelineOptions(use_scene_cache=False)
+    pl.generate_terrain(s, tmp_path, acquire_fn=fake, export_fn=fake_export, options=opt)
+    meta = json.loads((tmp_path / "metadata.json").read_text())
+    assert meta["relief"] == "sol" and meta["relief_generation"] == "sol"
+    pl.analyze(
+        s,
+        make_scene(100.0),
+        tmp_path,
+        options=opt,
+        analysis_fn=lambda *a, **k: "ok",
+        relief="sursol",
+    )
+    meta = json.loads((tmp_path / "metadata.json").read_text())
+    assert meta["relief"] == "sursol" and "MNS" in meta["relief_note"]
+    assert meta["relief_generation"] == "sol"
+    sursol = pl.PipelineOptions(use_scene_cache=False, relief="sursol")
+    pl.analyze(s, make_scene(100.0), tmp_path, options=sursol, analysis_fn=lambda *a, **k: "ok")
+    assert json.loads((tmp_path / "metadata.json").read_text())["relief"] == "sursol"
+    pl.analyze(
+        s,
+        make_scene(100.0),
+        tmp_path,
+        options=sursol,
+        analysis_fn=lambda *a, **k: "ok",
+        relief="sol",
+    )
+    assert json.loads((tmp_path / "metadata.json").read_text())["relief"] == "sol"

@@ -153,7 +153,10 @@ class PanoramaImpactEvaluator:
         hcols = cand[covered]
         hor_w_cols = float(stats.col_weight[hcols].sum())
         hor_w_deg = hor_w_cols * spec.az_res_deg
-        az_ext = circular_extent_cols(cols, spec.width) * spec.az_res_deg
+        if spec.width * spec.az_res_deg >= 360.0 - 1e-9:
+            az_ext = circular_extent_cols(cols, spec.width) * spec.az_res_deg
+        else:  # cadrage partiel : pas de repliement entre les bords
+            az_ext = (int(np.max(cols)) - int(np.min(cols)) + 1) * spec.az_res_deg
         el_ext = (int(np.max(rows)) - int(np.min(rows)) + 1) * spec.el_res_deg
         land_frac = land_w / stats.landscape_total_w if stats.landscape_total_w > 0 else 0.0
         hor_frac = hor_w_cols / stats.horizon_total_w if stats.horizon_total_w > 0 else 0.0

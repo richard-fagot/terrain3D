@@ -105,6 +105,11 @@ class RenderStyle:
     object_light: tuple[float, float, float, float] = (0.55, 0.0, 0.0, 0.45)
     object_ao: float = 0.0
     object_outline: float = 1.0  # 1 = pas de contour
+    # Grain de sol au premier plan (vue humaine) : luminance × (1 + a·bruit(x, y)), bruit de
+    # valeur ancré au monde (5 cm à 1 m), fondu linéaire entre les deux distances (m). Une
+    # ortho à 20 cm vue à 2 m n'est sinon qu'un aplat flou.
+    ground_detail: float = 0.0
+    ground_detail_range_m: tuple[float, float] = (6.0, 40.0)
 
 
 PANORAMA_STYLE = RenderStyle()
@@ -128,6 +133,7 @@ NATURAL_STYLE = RenderStyle(
     object_light=(0.62, 0.2, 0.1, 0.5),
     object_ao=0.12,
     object_outline=0.72,
+    ground_detail=0.14,
 )
 
 
@@ -639,6 +645,13 @@ class RayMarchRenderer:
                         b = (np.clip(1.0 - e[near_edge] / band, 0.0, 1.0) * m_w)[:, None]
                         rgb[near_edge] = (1 - b) * rgb[near_edge] + b * m_rgb
                 rgb = rgb * (st.ortho_light[0] + st.ortho_light[1] * shade)[:, None]
+                if st.ground_detail > 0:
+                    d0, d1 = st.ground_detail_range_m
+                    fade = np.clip((d1 - hdist[rr, cc]) / max(d1 - d0, 1e-6), 0.0, 1.0)
+                    near = fade > 0
+                    if near.any():
+                        grain = ground_grain(x[near], y[near])
+                        rgb[near] *= (1.0 + st.ground_detail * fade[near] * grain)[:, None]
             out[rr, cc] = rgb
         far = ids == SurfaceClass.FAR_HORIZON
         out[far] = CLASS_COLORS[SurfaceClass.FAR_HORIZON]
@@ -699,6 +712,35 @@ class RayMarchRenderer:
             crest = solid & (d_up > st.crest_ratio * np.where(solid, depth, np.inf))
             out[crest] *= st.crest_factor
         return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _value_noise(x: F64, y: F64, cell: float, seed: int) -> F64:
+    """Bruit de valeur 2D (interpolation lissée de valeurs pseudo-aléatoires aux nœuds d'une
+    grille de pas `cell` m), dans [−1, 1], ancré aux coordonnées monde (reproductible)."""
+    gx, gy = x / cell, y / cell
+    ix, iy = np.floor(gx), np.floor(gy)
+    fx, fy = gx - ix, gy - iy
+    ux, uy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+    ix, iy = ix.astype(np.int64), iy.astype(np.int64)
+
+    def h(i: NDArray[np.int64], j: NDArray[np.int64]) -> F64:
+        v = (i * 374761393 + j * 668265263 + seed * 2147483647) & 0xFFFFFFFF
+        v = ((v ^ (v >> 13)) * 1274126177) & 0xFFFFFFFF
+        v = v ^ (v >> 16)
+        return np.asarray((v & 0xFFFF) / 32767.5 - 1.0, dtype=np.float64)
+
+    a = h(ix, iy) * (1 - ux) + h(ix + 1, iy) * ux
+    b = h(ix, iy + 1) * (1 - ux) + h(ix + 1, iy + 1) * ux
+    return np.asarray(a * (1 - uy) + b * uy, dtype=np.float64)
+
+
+def ground_grain(x: F64, y: F64) -> F64:
+    """Grain de sol (≈ écart-type 0,5) : somme d'octaves de bruit de 5 cm à 1 m."""
+    out = np.zeros_like(x, dtype=np.float64)
+    for k, (cell, w) in enumerate(((0.05, 0.45), (0.15, 0.35), (0.4, 0.3), (1.0, 0.25))):
+        # décalage par octave : pas d'alignement des grilles
+        out += w * _value_noise(x + 17.3 * k, y - 9.1 * k, cell, k + 1)
+    return out
 
 
 def hypsometric(z: F64) -> F64:

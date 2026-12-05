@@ -36,11 +36,13 @@ LICENSE_URLS = {
 def scene_provenance(
     scene: TerrainScene, extra: Sequence[tuple[str, Raster]] = ()
 ) -> list[tuple[str, Provenance]]:
-    """(rôle, provenance) de chaque couche de la scène (MNT, MNS, ortho, relief lointain)."""
+    """(rôle, provenance) de chaque couche de la scène (MNT, MNS, ortho, ortho intermédiaire,
+    relief lointain) ; `extra` : couches supplémentaires (ex. DEM intermédiaires)."""
     layers: list[tuple[str, Raster | None]] = [
         ("MNT", scene.dtm),
         ("MNS", scene.dsm),
         ("Ortho", scene.ortho),
+        ("Ortho intermédiaire", scene.mid_ortho),
         ("Relief lointain", scene.far_dem),
         *extra,
     ]

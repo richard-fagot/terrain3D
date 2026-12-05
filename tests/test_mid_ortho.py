@@ -131,3 +131,22 @@ def test_view_params_do_not_change_generation_key() -> None:
         assert pl.session_digest(s, opt) != pl.session_digest(s, pl.PipelineOptions())
     # les autres options comptent toujours
     assert pl.session_digest(s, pl.PipelineOptions(relief="sursol").for_generation()) != base
+
+
+def test_mid_ortho_provenance_in_report_and_metadata() -> None:
+    """La provenance de l'ortho intermédiaire (et des DEM intermédiaires) est tracée."""
+    from tests.terrain_fixtures import make_scene
+    from vueterrain.analysis.attributions import scene_provenance
+    from vueterrain.domain import Provenance
+    from vueterrain.export.metadata import collect_provenance
+
+    p_mo = Provenance("IGN WMS-R", "ORTHO-MID", "https://data.geopf.fr/wms-r", 2.0, "LO", "© IGN")
+    p_md = Provenance("IGN WMS-R", "DEM-MID", "https://data.geopf.fr/wms-r", 5.0, "LO", "© IGN")
+    sc = make_scene(100.0)
+    mo = Raster(np.zeros((4, 4, 3), np.uint8), GeoTransform(0.0, 4.0, 1.0), provenance=(p_mo,))
+    md = Raster(np.zeros((4, 4), np.float32), GeoTransform(0.0, 4.0, 1.0), provenance=(p_md,))
+    sc = replace(sc, mid_ortho=mo, mid_dems=(md,))
+    roles = dict((p.layer, role) for role, p in scene_provenance(sc))
+    assert "ORTHO-MID" in roles and "intermédiaire" in roles["ORTHO-MID"].lower()
+    layers = [p.layer for p in collect_provenance(sc)]
+    assert "ORTHO-MID" in layers and "DEM-MID" in layers

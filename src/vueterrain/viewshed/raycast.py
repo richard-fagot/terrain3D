@@ -146,6 +146,28 @@ def _point_polygon_distance(poly: F64) -> float:
     return float(np.sqrt((proj**2).sum(1)).min())
 
 
+def arc_columns(a0: float, a1: float, spec: PanoramaSpec) -> NDArray[np.int64]:
+    """Colonnes (conservatif, ±1) de `spec` couvrant l'arc horaire d'azimuts [a0, a1].
+
+    `a0` quelconque (ex. sortie d'atan2 dans [−180, 180]) et `a1 − a0 < 360`. Le décalage
+    à l'origine du cadrage est pris modulo 360° (et non modulo la largeur du panorama) :
+    exact pour un cadrage partiel dont la largeur ne divise pas 360°, passage par le nord
+    et arc à cheval sur un bord du cadrage compris. Colonnes dans l'ordre de l'arc.
+    """
+    res = spec.az_res_deg
+    c0 = float(np.mod(a0 - spec.az_start_deg, 360.0)) / res - 0.5
+    c1 = c0 + (a1 - a0) / res
+    u = np.arange(math.floor(c0) - 1, math.ceil(c1) + 2, dtype=np.int64)
+    if spec.width * res >= 360.0 - 1e-9:  # tour complet : repliement sur la largeur
+        cu = np.mod(u, spec.width)
+    else:  # cadrage partiel : colonne = décalage angulaire modulo 360°, hors cadre écarté
+        cu = np.floor(np.mod((u + 0.5) * res, 360.0) / res).astype(np.int64)
+        cu = cu[(cu >= 0) & (cu < spec.width)]
+    # sans doublon, dans l'ordre de l'arc (fenêtre contiguë à l'écran pour le contour)
+    _, first = np.unique(cu, return_index=True)
+    return cu[np.sort(first)].astype(np.int64)
+
+
 def object_window(
     obj: SceneObject, eye: tuple[float, float, float], spec: PanoramaSpec
 ) -> PixelWindow:
@@ -177,12 +199,7 @@ def object_window(
     az_c = math.degrees(math.atan2(poly[:, 0].mean(), poly[:, 1].mean()))
     rel = np.mod(az - az_c + 180.0, 360.0) - 180.0
     a0, a1 = az_c + float(np.min(rel)), az_c + float(np.max(rel))
-    if a1 - a0 >= 360.0 - 2 * spec.az_res_deg:
-        cols = all_cols
-    else:
-        c0 = (a0 - spec.az_start_deg) / spec.az_res_deg - 0.5
-        c1 = (a1 - spec.az_start_deg) / spec.az_res_deg - 0.5
-        cols = np.mod(np.arange(math.floor(c0), math.ceil(c1) + 1), spec.width).astype(np.int64)
+    cols = all_cols if a1 - a0 >= 360.0 - 2 * spec.az_res_deg else arc_columns(a0, a1, spec)
     if r1 < r0:
         return PixelWindow(np.zeros(0, np.int64), cols)
     return PixelWindow(np.arange(r0, r1 + 1, dtype=np.int64), cols)

@@ -111,6 +111,9 @@ def object_boxes(
     return out
 
 
+VIEW_BAND_REF_WIDTH = 1100  # px : largeur d'affichage typique (UI, rapport)
+
+
 def human_view_image(
     buf: PanoramaBuffers,
     title: str = "",
@@ -128,8 +131,15 @@ def human_view_image(
         raise ValueError("Vue sans couleur")
     spec = buf.spec
     h, w = src.shape[:2]
-    f_lab, f_small = font(13), font(11)
-    band = 46 + (16 if title else 0) + 13 * len(attributions)
+    # bandeau proportionnel à la largeur au-delà de VIEW_BAND_REF_WIDTH : l'image est réduite
+    # à l'affichage (UI, rapport) et le texte doit y rester lisible
+    scale = max(1.0, w / VIEW_BAND_REF_WIDTH)
+
+    def sz(v: float) -> int:
+        return int(round(v * scale))
+
+    f_lab, f_small = font(sz(13)), font(sz(11))
+    band = sz(46) + (sz(16) if title else 0) + sz(13) * len(attributions) + sz(2)
     img = Image.new("RGB", (w, h + band), VIEW_BAND_BG)
     img.paste(Image.fromarray(src), (0, 0))
     d = ImageDraw.Draw(img)
@@ -137,7 +147,7 @@ def human_view_image(
         box = (c0 - 6, r0 - 6, c1 + 6, r1 + 6)
         d.rectangle(box, outline=(255, 0, 0), width=2)
         d.text(
-            (box[0], max(box[1] - 17, 2)),
+            (box[0], max(box[1] - sz(17), 2)),
             name,
             fill=(255, 255, 255),
             font=f_lab,
@@ -165,24 +175,24 @@ def human_view_image(
         a360 = int(round(a)) % 360
         is_major = abs(a / step - round(a / step)) < 1e-6
         card: str | None = AZ_NAMES.get(a360) if abs(a - round(a)) < 1e-6 else None
-        tick = 9 if is_major else 4
-        d.line([(x, h), (x, h + tick)], fill=(90, 90, 90), width=1)
+        tick = sz(9) if is_major else sz(4)
+        d.line([(x, h), (x, h + tick)], fill=(90, 90, 90), width=max(1, sz(1)))
         if is_major or card:
             label = f"{a360}°"
             tw = d.textlength(label, font=f_small)
             if x - tw / 2 >= 2 and x + tw / 2 <= w - 2:  # pas de libellé tronqué au bord
-                d.text((x - tw / 2, h + 11), label, fill=(60, 60, 60), font=f_small)
+                d.text((x - tw / 2, h + sz(11)), label, fill=(60, 60, 60), font=f_small)
             if card:
                 tw = d.textlength(card, font=f_lab)
                 xt = min(max(x - tw / 2, 2), w - tw - 2)
-                d.text((xt, h + 25), card, fill=(170, 20, 20), font=f_lab)
-    y = h + 44
+                d.text((xt, h + sz(25)), card, fill=(170, 20, 20), font=f_lab)
+    y = h + sz(44)
     if title:
-        d.text((6, y), title, fill=(30, 30, 30), font=f_lab)
-        y += 16
+        d.text((sz(6), y), title, fill=(30, 30, 30), font=f_lab)
+        y += sz(16)
     for line in attributions:
-        d.text((6, y), line, fill=(110, 110, 110), font=f_small)
-        y += 13
+        d.text((sz(6), y), line, fill=(90, 90, 90), font=f_small)
+        y += sz(13)
     return img
 
 

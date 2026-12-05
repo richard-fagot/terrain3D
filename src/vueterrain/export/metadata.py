@@ -22,9 +22,10 @@ AXES_NOTE = (
 
 
 def collect_provenance(scene: TerrainScene) -> list[Provenance]:
-    """Provenances de toutes les couches de la scène (MNT, MNS, ortho, relief lointain)."""
+    """Provenances de toutes les couches de la scène (MNT, MNS, ortho, DEM et ortho de
+    l'anneau intermédiaire, relief lointain)."""
     out: list[Provenance] = []
-    for r in (scene.dtm, scene.dsm, scene.ortho, scene.far_dem):
+    for r in (scene.dtm, scene.dsm, scene.ortho, *scene.mid_dems, scene.mid_ortho, scene.far_dem):
         if r is not None:
             out.extend(r.provenance)
     return out

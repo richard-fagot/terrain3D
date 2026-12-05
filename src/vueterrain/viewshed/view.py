@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -143,10 +144,98 @@ def first_visible_object_azimuth(buf: PanoramaBuffers) -> float | None:
     return float(np.mod(mean, 360.0))
 
 
+GROUND_FILL_BLOCKS_M = (4.0, 8.0, 16.0, 32.0, 64.0)  # pyramide des médianes de sol
+GROUND_FILL_MIN_BLOCKS = 5  # blocs de sol requis sur les 3×3 voisins pour accepter un niveau
+GROUND_FILL_TEXTURE = 0.05  # amplitude relative (écart-type) de la texture de luminance
+GROUND_HALO_M = 1.5  # liseré autour du sursol où les couleurs aberrantes sont remplacées
+GROUND_HALO_COLOR_DIFF = 45.0  # écart RGB (euclidien) au sol local jugé aberrant
+
+
+def _nan_block_median(rgb: np.ndarray, b: int, min_frac: float = 0.25) -> np.ndarray:
+    """Médiane par blocs b×b des pixels non NaN (NaN si moins de `min_frac` valides)."""
+    rows, cols = rgb.shape[:2]
+    nr, nc = -(-rows // b), -(-cols // b)
+    pad = np.full((nr * b, nc * b, 3), np.nan, np.float32)
+    pad[:rows, :cols] = rgb
+    blocks = pad.reshape(nr, b, nc, b, 3).transpose(0, 2, 1, 3, 4).reshape(nr, nc, b * b, 3)
+    frac = np.isfinite(blocks[..., 0]).mean(axis=2)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # blocs entièrement masqués
+        med = np.nanmedian(blocks, axis=2)
+    med[frac < min_frac] = np.nan
+    return np.asarray(med, np.float32)
+
+
+def _nan_window_median3(grid: np.ndarray, min_valid: int) -> np.ndarray:
+    """Médiane 3×3 ignorant les NaN ; NaN si moins de `min_valid` voisins valides."""
+    pad = np.pad(grid, ((1, 1), (1, 1), (0, 0)), constant_values=np.nan)
+    win = np.lib.stride_tricks.sliding_window_view(pad, (3, 3), axis=(0, 1))
+    win = win.reshape(*grid.shape, 9)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        med = np.nanmedian(win, axis=-1)
+    med[np.isfinite(win[:, :, 0, :]).sum(axis=-1) < min_valid] = np.nan
+    return np.asarray(med, np.float32)
+
+
+def _upsample(grid: np.ndarray, b_from: int, b_to: int, shape: tuple[int, int]) -> np.ndarray:
+    """Rééchantillonnage bilinéaire d'une grille de blocs `b_from` vers des blocs `b_to`
+    (tailles en pixels de l'ortho) ; `shape` = forme de la grille cible."""
+    r = (np.arange(shape[0]) + 0.5) * b_to / b_from - 0.5
+    c = (np.arange(shape[1]) + 0.5) * b_to / b_from - 0.5
+    rr, cc = np.meshgrid(r, c, indexing="ij")
+    return np.stack(
+        [
+            ndimage.map_coordinates(grid[..., k], [rr, cc], order=1, mode="nearest")
+            for k in (0, 1, 2)
+        ],
+        axis=-1,
+    ).astype(np.float32)
+
+
+def _ground_color_field(ground: np.ndarray, res: float) -> tuple[np.ndarray, int]:
+    """Couleur de sol médiane locale (grille de blocs les plus fins, taille en pixels).
+
+    Pyramide de médianes par blocs (`GROUND_FILL_BLOCKS_M`) puis médiane 3×3 : un niveau
+    n'est retenu que si assez de blocs voisins sont du sol, sinon le niveau plus grossier
+    (rééchantillonné) prend le relais ; au sommet, médiane globale du sol. Un toit de 15 m
+    prend ainsi la teinte du sol sur ~25–50 m, pas celle du liseré qui le borde.
+    """
+    sizes = sorted({max(1, int(round(m / res))) for m in GROUND_FILL_BLOCKS_M}, reverse=True)
+    glob = np.nanmedian(ground.reshape(-1, 3), axis=0).astype(np.float32)
+    field: np.ndarray | None = None
+    b_prev = 0
+    for b in sizes:
+        lvl = _nan_window_median3(_nan_block_median(ground, b), GROUND_FILL_MIN_BLOCKS)
+        base = (
+            np.broadcast_to(glob, lvl.shape).copy()
+            if field is None
+            else _upsample(field, b_prev, b, lvl.shape[:2])
+        )
+        ok = np.isfinite(lvl[..., 0])
+        field = np.where(ok[..., None], lvl, base)
+        b_prev = b
+    assert field is not None
+    return field, b_prev
+
+
+def _ground_texture(shape: tuple[int, int], res: float, seed: int = 0) -> np.ndarray:
+    """Bruit de luminance cohérent (écart-type 1) : grain ~0,3 m + ondulations ~1,5 m.
+    Graine fixe : rendu reproductible."""
+    rng = np.random.default_rng(seed)
+    fine = ndimage.gaussian_filter(rng.standard_normal(shape).astype(np.float32), 0.3 / res)
+    broad = ndimage.gaussian_filter(rng.standard_normal(shape).astype(np.float32), 1.5 / res)
+    n = fine / max(float(fine.std()), 1e-6) + 0.7 * broad / max(float(broad.std()), 1e-6)
+    return np.asarray(n / max(float(n.std()), 1e-6), np.float32)
+
+
 def ground_ortho(scene: TerrainScene, threshold_m: float = ABOVE_GROUND_THRESHOLD_M) -> Raster:
     """Ortho « sol nu » : les pixels sur du sursol (MNH > seuil : toits, houppiers, masque
-    élargi de 0,6 m) prennent la couleur du pixel de sol le plus proche, lissée (un toit ne doit
-    pas être plaqué sur le sol). Ortho inchangée sans sursol."""
+    élargi de 0,6 m) prennent la couleur de sol MÉDIANE locale (`_ground_color_field`,
+    interpolée), modulée par une légère texture de luminance ; dans un liseré de 1,5 m autour
+    du sursol, les pixels très différents du sol local (débords de toit, murs, ombres) sont
+    traités de même. Plus neutre qu'un plus proche voisin, qui étire en taches les liserés
+    clairs bordant les toits. Ortho inchangée sans sursol."""
     ortho = scene.ortho
     if ortho is None or ortho.data.ndim != 3:
         raise ValueError("ortho couleur requise")
@@ -159,13 +248,36 @@ def ground_ortho(scene: TerrainScene, threshold_m: float = ABOVE_GROUND_THRESHOL
     above = ndimage.binary_dilation(above, iterations=max(1, int(round(0.6 / ortho.res))))
     if above.all():
         return ortho
-    _, (ri, ci) = ndimage.distance_transform_edt(above, return_indices=True)
-    rgb = np.asarray(ortho.data[..., :3])
-    filled = rgb[ri, ci].astype(np.float32)
-    sigma = 1.5 / max(ortho.res, 1e-3)  # ≈ 1,5 m : teinte de sol diffuse, sans motif
-    smooth = np.stack([ndimage.gaussian_filter(filled[..., k], sigma) for k in range(3)], axis=-1)
+    rgb = np.asarray(ortho.data[..., :3], dtype=np.float32)
+    ground = np.where(above[..., None], np.nan, rgb).astype(np.float32)
+    coarse, b = _ground_color_field(ground, ortho.res)
+
+    def field_at(rr: np.ndarray, cc: np.ndarray) -> np.ndarray:
+        pos = [(rr + 0.5) / b - 0.5, (cc + 0.5) / b - 0.5]
+        return np.stack(
+            [
+                ndimage.map_coordinates(coarse[..., k], pos, order=1, mode="nearest")
+                for k in range(3)
+            ],
+            axis=-1,
+        )
+
+    # liseré : débords de toiture, murs, ombres portées (calage ortho/LiDAR imparfait) ; un
+    # pixel du voisinage du sursol très différent du sol local est traité comme le sursol
+    ring = ndimage.binary_dilation(above, iterations=max(1, int(round(GROUND_HALO_M / ortho.res))))
+    hr, hc = np.nonzero(ring & ~above)
+    if hr.size:
+        diff = np.linalg.norm(rgb[hr, hc] - field_at(hr, hc), axis=-1)
+        odd = np.zeros_like(above)
+        odd[hr, hc] = diff > GROUND_HALO_COLOR_DIFF
+        # franges : un pixel de plus autour des pixels aberrants (dans le liseré)
+        above = above | (ndimage.binary_dilation(odd) & ring)
+    rr, cc = np.nonzero(above)
+    fill = field_at(rr, cc)
+    tex = _ground_texture(above.shape, ortho.res)[rr, cc]
+    fill *= (1.0 + GROUND_FILL_TEXTURE * np.clip(tex, -3.0, 3.0))[:, None]
     out = np.array(ortho.data, copy=True)
-    out[..., :3][above] = np.clip(smooth[above], 0, 255).astype(out.dtype)
+    out[rr, cc, :3] = np.clip(np.rint(fill), 0, 255).astype(out.dtype)
     return Raster(out, ortho.transform, ortho.crs, ortho.provenance)
 
 

@@ -149,8 +149,13 @@ def canopy_warnings(files: Mapping[str, Path], viewpoints: Sequence[Viewpoint]) 
     return out
 
 
-def annotate_metadata(files: Mapping[str, Path], relief: str) -> None:
-    """Consigne le mode de relief de l'analyse dans `metadata.json` (s'il existe)."""
+def annotate_metadata(files: Mapping[str, Path], relief: str, generation: bool = False) -> None:
+    """Consigne le mode de relief dans `metadata.json` (s'il existe).
+
+    `relief` = relief de la dernière analyse (ou de la génération tant qu'aucune analyse n'a
+    eu lieu) ; `generation` vrai : consigne aussi `relief_generation` (options au moment de
+    l'export, l'analyse pouvant ensuite être relancée avec un autre relief).
+    """
     p = files.get("metadata.json")
     if p is None or not Path(p).is_file():
         return
@@ -161,6 +166,8 @@ def annotate_metadata(files: Mapping[str, Path], relief: str) -> None:
     if not isinstance(meta, dict):
         return
     meta["relief"] = relief
+    if generation or "relief_generation" not in meta:
+        meta["relief_generation"] = relief
     meta["relief_note"] = (
         "analyse (vues, métriques, heatmap) sur le MNT seul ; exclusion sursol sur le MNS ; "
         "maillage exporté inchangé"
@@ -684,7 +691,7 @@ def generate_terrain(
         b = _session_bbox_l93(session)
         export_kw["full_resolution_xy"] = [((b.xmin + b.xmax) / 2, (b.ymin + b.ymax) / 2)]
     files = fn(scene, out, session.viewpoints, session.objects, cb, **export_kw)
-    annotate_metadata(files, opt.relief)
+    annotate_metadata(files, opt.relief, generation=True)
     if opt.relief == "sursol":  # en relief « sol », arbres et bâti sont ignorés au rendu
         for w in canopy_warnings(files, session.viewpoints):
             if w not in warnings:
@@ -759,6 +766,7 @@ def analyze(
                 scene = _with_warning(scene, scene_warn)
                 pano[v.id] = None
     fn = analysis_fn or run_analysis
+    akw = {**opt.analysis_kwargs(), **kwargs}  # un argument explicite l'emporte
     res = fn(
         scene,
         session.viewpoints,
@@ -768,7 +776,10 @@ def analyze(
         heatmap_for,
         pano,
         progress,
-        **{**opt.analysis_kwargs(), **kwargs},  # un argument explicite l'emporte
+        **akw,
+    )
+    annotate_metadata(
+        {"metadata.json": out / "metadata.json"}, validate_relief(akw.get("relief", opt.relief))
     )
     save_session(session, out / SESSION_NAME)
     return res

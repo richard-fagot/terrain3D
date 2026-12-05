@@ -239,12 +239,16 @@ def _resolve_template(
 def _view_title(vp: Viewpoint, fr: ViewFrame, relief: str) -> str:
     """Titre court d'une vue : point de vue, hauteur d'œil, secteur, relief."""
     if fr.sector is not None:
-        sect = f"secteur {fr.sector.az_start:g}°–{fr.sector.az_end:g}°"
+        a0, a1 = fr.sector.az_start % 360.0, fr.sector.az_end % 360.0
+        sect = f"secteur {a0:g}°–{a1:g}°"
     else:
         sect = f"vue centrée sur {fr.center_deg:.0f}°"
     eye = f"{vp.eye_height:.2f}".replace(".", ",")
     rel = "sol nu" if relief == "sol" else "sursol"
-    return f"{vp.label or vp.id} · œil à {eye} m · {sect} (az. Lambert-93) · relief {rel}"
+    name = vp.label or vp.id
+    # le libellé du point de vue porte souvent déjà la hauteur d'œil : pas de doublon
+    eye_part = "" if "œil" in name.lower() else f" · œil à {eye} m"
+    return f"{name}{eye_part} · {sect} (az. Lambert-93) · relief {rel}"
 
 
 def run_analysis(
