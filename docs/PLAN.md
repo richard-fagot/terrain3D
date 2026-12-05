@@ -69,6 +69,14 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
   (config forcée quel que soit le dossier), centre de bbox à pleine résolution sans point de vue,
   zip limité au dernier passage, 4 attributions dans tous les exports, LICENSE MIT. 246 tests.
 
+- Retour utilisateur (viewshed-architect, ADR 0011) : vue humaine du secteur
+  (`vue_<pv>_avant/apres/diff[_s2].png`, cylindrique équidistante 0,045°/px, −20°…+25°, style
+  naturel) à la place des PNG 360° et du zoom secteur ; relief « sol » (MNT) par défaut pour le
+  rendu, les métriques et la heatmap, exclusion sursol conservée sur le MNS ; anneau intermédiaire
+  en MNT en mode sol. API : `run_analysis(relief=, view_el_min_deg=, view_el_max_deg=,
+  view_margin_deg=, view_res_deg=)`, `PipelineOptions(relief=, view_*)`. Branchement UI/CLI
+  détaillé : passe ui-dev.
+
 ## Dette reportée (mineurs de revue)
 - Phase 7 : bande de texture de 0,3 m étirée au bord ouest (emprise maillage > ortho) ; liste
   « Carte de chaleur pour l'objet » qui ne s'ouvre parfois qu'au second clic (réexécution).

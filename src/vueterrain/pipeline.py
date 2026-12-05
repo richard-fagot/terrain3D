@@ -58,6 +58,14 @@ from vueterrain.domain import (
 )
 from vueterrain.domain.protocols import ProgressCallback
 from vueterrain.export import export_all
+from vueterrain.viewshed.view import (
+    DEFAULT_RELIEF,
+    DEFAULT_VIEW_EL_MAX_DEG,
+    DEFAULT_VIEW_EL_MIN_DEG,
+    DEFAULT_VIEW_MARGIN_DEG,
+    validate_relief,
+    validate_view_field,
+)
 
 DEFAULT_MAX_SIDE_M = 500.0
 DEFAULT_FAR_RESOLUTION_M: float | None = (
@@ -141,6 +149,27 @@ def canopy_warnings(files: Mapping[str, Path], viewpoints: Sequence[Viewpoint]) 
     return out
 
 
+def annotate_metadata(files: Mapping[str, Path], relief: str) -> None:
+    """Consigne le mode de relief de l'analyse dans `metadata.json` (s'il existe)."""
+    p = files.get("metadata.json")
+    if p is None or not Path(p).is_file():
+        return
+    try:
+        meta = json.loads(Path(p).read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return
+    if not isinstance(meta, dict):
+        return
+    meta["relief"] = relief
+    meta["relief_note"] = (
+        "analyse (vues, métriques, heatmap) sur le MNT seul ; exclusion sursol sur le MNS ; "
+        "maillage exporté inchangé"
+        if relief == "sol"
+        else "analyse sur le MNS (arbres et bâti inclus)"
+    )
+    Path(p).write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 class SurfaceLimitError(ValueError):
     """Zone plus grande que la limite de surface."""
 
@@ -164,6 +193,38 @@ class PipelineOptions:
     mid_surface: str | None = None  # None : défaut d'acquire() ("dsm")
     resolution_m: float | None = None  # résolution MNT/MNS ; None : native IGN
     ortho_resolution_m: float | None = None  # None : native IGN
+    # Relief (ADR 0011) : "sol" (défaut) = rendu, métriques et heatmap sur le MNT seul, anneau
+    # intermédiaire en MNT ; "sursol" = MNS (arbres, bâti). Exclusion sursol de la heatmap :
+    # toujours sur le vrai MNS.
+    relief: str = DEFAULT_RELIEF
+    # Vue humaine (ADR 0011) : champ vertical (min < 0 < max, ±60°) et marge autour du secteur
+    view_el_min_deg: float = DEFAULT_VIEW_EL_MIN_DEG
+    view_el_max_deg: float = DEFAULT_VIEW_EL_MAX_DEG
+    view_margin_deg: float = DEFAULT_VIEW_MARGIN_DEG
+
+    def __post_init__(self) -> None:
+        """Valide le relief (normalisé en minuscules) et le champ vertical de la vue."""
+        object.__setattr__(self, "relief", validate_relief(self.relief))
+        validate_view_field(self.view_el_min_deg, self.view_el_max_deg)
+        if self.view_margin_deg < 0:
+            raise ValueError("view_margin_deg doit être >= 0")
+
+    @property
+    def effective_mid_surface(self) -> str | None:
+        """Surface de l'anneau intermédiaire : explicite, sinon "dtm" en relief « sol »,
+        sinon None (défaut d'`acquire()`, MNS)."""
+        if self.mid_surface is not None:
+            return self.mid_surface
+        return "dtm" if self.relief == "sol" else None
+
+    def analysis_kwargs(self) -> dict[str, Any]:
+        """Arguments de `run_analysis` portés par les options (relief, vue humaine)."""
+        return {
+            "relief": self.relief,
+            "view_el_min_deg": self.view_el_min_deg,
+            "view_el_max_deg": self.view_el_max_deg,
+            "view_margin_deg": self.view_margin_deg,
+        }
 
 
 # ---------------------------------------------------------------------------------------------
@@ -346,7 +407,7 @@ def scene_key(session: Session, options: PipelineOptions) -> str:
             options.with_ortho,
             options.mid_radius_m,
             options.mid_resolution_m,
-            options.mid_surface,
+            options.effective_mid_surface,
             options.resolution_m,
             options.ortho_resolution_m,
         ]
@@ -522,7 +583,7 @@ def acquire_scene_for(
         kwargs["mid_radius_m"] = opt.mid_radius_m
     for name, val in (
         ("mid_resolution", opt.mid_resolution_m),
-        ("mid_surface", opt.mid_surface),
+        ("mid_surface", opt.effective_mid_surface),
         ("resolution", opt.resolution_m),
         ("ortho_resolution", opt.ortho_resolution_m),
     ):
@@ -601,9 +662,11 @@ def generate_terrain(
         b = _session_bbox_l93(session)
         export_kw["full_resolution_xy"] = [((b.xmin + b.xmax) / 2, (b.ymin + b.ymax) / 2)]
     files = fn(scene, out, session.viewpoints, session.objects, cb, **export_kw)
-    for w in canopy_warnings(files, session.viewpoints):
-        if w not in warnings:
-            warnings.append(w)
+    annotate_metadata(files, opt.relief)
+    if opt.relief == "sursol":  # en relief « sol », arbres et bâti sont ignorés au rendu
+        for w in canopy_warnings(files, session.viewpoints):
+            if w not in warnings:
+                warnings.append(w)
     save_session(session, out / SESSION_NAME)
     _emit(progress, 1.0)
     return GenerationResult(scene, files, out, warnings, hosts, pano, from_cache, key)
@@ -631,6 +694,8 @@ def analyze(
 ) -> AnalysisResult:
     """Analyse d'impact (`run_analysis`) sur la session ; `kwargs` est transmis tel quel.
 
+    Relief et vue humaine viennent de `options` (`PipelineOptions.analysis_kwargs()`) ; un
+    argument explicite de `kwargs` (ex. `relief="sursol"`) l'emporte.
     Sans `scene`, la scène est relue du cache disque de `out_dir` ou réacquise.
     `with_panoramax` cherche la photo 360° la plus proche de chaque point de vue (réseau).
     """
@@ -681,7 +746,7 @@ def analyze(
         heatmap_for,
         pano,
         progress,
-        **kwargs,
+        **{**opt.analysis_kwargs(), **kwargs},  # un argument explicite l'emporte
     )
     save_session(session, out / SESSION_NAME)
     return res
@@ -962,6 +1027,7 @@ __all__ = [
     "analyze",
     "bbox_to_l93",
     "bbox_to_wgs84",
+    "annotate_metadata",
     "canopy_warnings",
     "check_surface",
     "estimate_duration_s",

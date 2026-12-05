@@ -58,7 +58,7 @@ Pour chaque point de vue P :
 2. **Rendu avec objets** : mêmes buffers + ID par objet.
 3. **Métriques par objet** : angle solide (sr), emprise angulaire (Δaz × Δél) ; **% de paysage masqué** (objet visible ET profondeur de référence > `seuil_paysage` = 150 m ou ciel/horizon) ; **% de ligne d'horizon masquée** dans les directions d'intérêt ; pondération secteur (1 dans le secteur, cosinus sur ±30°, 0 ailleurs) ; **score 0–100** documenté en ADR et paramétrable.
 4. **Heatmap** pour un objet (ex. abri 3 × 2 × 2,3 m) : positions candidates pas 1 m, exclure pentes > 15 % et zones de sursol. **Pas de rendu par position** : projeter les 8 coins de la boîte englobante dans le panorama, tester contre la profondeur de référence (occlusion relief/végétation), score par lecture des buffers. Rendu complet seulement pour les 5 meilleures. Multi-PV : moyenne pondérée.
-5. **Sorties** : `panorama_avant.png`, `panorama_apres.png`, diff surligné, `heatmap_<objet>.tif` + overlay PNG sur ortho, `rapport.html`.
+5. **Sorties** : vues humaines `vue_<pv>_avant/apres/diff.png` (ADR 0011, remplacent les panoramas 360° `panorama_avant/apres.png`), diff surligné, `heatmap_<objet>.tif` + overlay PNG sur ortho, `rapport.html`.
 
 **Tests de référence obligatoires (TDD, synthétique)** :
 - plan horizontal + boîte 2 m de haut à 10 m → emprise angulaire = valeur analytique (`atan`) à ±0,5° ;

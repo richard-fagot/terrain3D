@@ -50,8 +50,8 @@ Points de vigilance :
 
 - Un point de vue hors de la zone n'est pas accepté (avertissement affiché).
 - Si la différence MNS − MNT au point de vue dépasse la hauteur d'œil (arbre, bâti), un
-  avertissement « sous la canopée » apparaît : la caméra est alors dans la surface affichée.
-  Déplacer le point de vue ou relever la hauteur d'œil.
+  avertissement « sous la canopée » apparaît (relief « sursol » seulement) : la caméra est alors
+  dans la surface affichée. Déplacer le point de vue ou relever la hauteur d'œil.
 - Le contrôle Panoramax est désactivé par défaut (panneau « Avancé ») ; il utilise le réseau.
 
 ## 3. Ligne de commande
@@ -125,14 +125,22 @@ C = min(1, grandeur / seuil), seuils : 0,05 sr pour les angles solides, 10° pou
 Les poids et les seuils sont paramétrables (`ImpactParams`). Le score sert à comparer des
 positions entre elles : ce n'est pas une mesure physique (ADR 0004).
 
-### 4.4 Panoramas
+### 4.4 Vues humaines
 
-- **Référence (sans objet)** et **Avec objets** : panoramas équirectangulaires 360°. La colonne 0,
-  à gauche, correspond au nord du quadrillage Lambert-93 ; l'azimut croît vers la droite, sur 360°.
-  La ligne du haut correspond à l'élévation maximale (+30°), celle du bas à −20°.
-- **Différence : objets surlignés** : les pixels de l'objet sont mis en évidence.
-- **Zoom ×3 sur le secteur d'intérêt** : la portion du panorama couverte par le secteur, avec le
-  relief lointain.
+Une image par point de vue et par secteur d'intérêt, la plus proche possible de la vision humaine
+(ADR 0011) : ce que voit une personne à hauteur d'œil qui tourne la tête d'un bord à l'autre du
+secteur (plus 5° de marge de chaque côté).
+
+- **Projection cylindrique équidistante** : 1 pixel = le même angle (≈ 0,045°) en azimut et en
+  élévation ; l'horizon est droit et les verticales restent verticales. Champ vertical par défaut
+  de −20° à +25°.
+- **Avant (sans objet)**, **Après (avec objets)** et **Objets surlignés** : même cadrage. Le
+  bandeau du bas porte les azimuts (nord du quadrillage Lambert-93) et les lettres N, NE, E…
+- **Rendu** : couleur de l'ortho au sol, ciel en dégradé, voile bleuté croissant avec la distance
+  (perspective atmosphérique), ombrage doux.
+- **Relief** : par défaut « sol nu » (MNT) : arbres et bâti sont ignorés dans la vue, les
+  métriques et la carte de chaleur ; la carte de chaleur n'en propose pas pour autant de position
+  sur un toit ou dans un arbre (MNS réel). Le mode « sursol » (MNS) rétablit leur effet de masque.
 
 ### 4.5 Horizon lointain
 

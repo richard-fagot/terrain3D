@@ -159,7 +159,7 @@ def test_run_then_analyze_uses_scene_cache(
     rc = cli.main(["run", "--session", str(f), "--heatmap", "abri_jardin", "--out", str(out)])
     assert rc == 0, capsys.readouterr().err
     assert fake.calls == 1  # la scène reste en mémoire entre generate et analyze
-    for name in ("terrain.glb", "rapport.html", "heatmap_abri_jardin.tif", "panorama_avant.png"):
+    for name in ("terrain.glb", "rapport.html", "heatmap_abri_jardin.tif", "vue_pv1_avant.png"):
         assert (out / name).is_file(), name
     assert "Etalab" in (out / "rapport.html").read_text(encoding="utf-8")
     # analyze seul : relit le cache disque, aucune nouvelle acquisition

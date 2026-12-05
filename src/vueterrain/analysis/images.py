@@ -1,13 +1,13 @@
-"""Images des résultats (pillow) : panoramas gradués, diff surligné, zoom secteur, heatmap.
+"""Images des résultats (pillow) : vues humaines (avant / après / objets surlignés), heatmap.
 
-Conventions : panorama colonne 0 = azimut `spec.az_start_deg` (nord), ligne 0 = élévation max.
+Conventions : panorama colonne 0 = azimut `spec.az_start_deg`, ligne 0 = élévation max.
 Toutes les images portent les attributions en pied (et dans les métadonnées PNG).
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -37,13 +37,20 @@ def font(size: int = 12) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     return ui_font(size)
 
 
-def save_png(img: Image.Image, path: str | Path, attributions: Sequence[str] = ()) -> Path:
-    """PNG avec attributions dans les métadonnées (tEXt « Copyright »)."""
+def save_png(
+    img: Image.Image,
+    path: str | Path,
+    attributions: Sequence[str] = (),
+    extra: Mapping[str, str] | None = None,
+) -> Path:
+    """PNG avec attributions dans les métadonnées (tEXt « Copyright ») et `extra` (iTXt)."""
     p = Path(path)
     info = PngInfo()
     info.add_text("Software", "VueTerrain")
     if attributions:
         info.add_text("Copyright", " ; ".join(attributions))
+    for k, v in (extra or {}).items():
+        info.add_itxt(k, v)
     img.save(p, pnginfo=info)
     return p
 
@@ -52,79 +59,6 @@ def _footer(draw: ImageDraw.ImageDraw, y0: int, lines: Sequence[str], x0: int = 
     f = font(11)
     for i, line in enumerate(lines):
         draw.text((x0, y0 + 13 * i), line, fill=(70, 70, 70), font=f)
-
-
-def graduated(
-    color: U8,
-    az_cols: F64,
-    el_rows: F64,
-    title: str = "",
-    attributions: Sequence[str] = (),
-    scale: int = 1,
-    el_step: float = 5.0,
-) -> Image.Image:
-    """Encadre une image équirectangulaire (H, W, 3) de graduations.
-
-    `az_cols` (W,) : azimut du centre de chaque colonne ; `el_rows` (H,) : élévation du
-    centre de chaque ligne. Azimuts : graduation tous les 10° (libellé numérique) avec
-    N/NE/E/SE/S/SO/O/NO ; élévations tous les `el_step` degrés. `scale` agrandit l'image
-    (plus proche voisin) avant d'ajouter les marges.
-    """
-    h0, w0 = color.shape[:2]
-    pano = Image.fromarray(color)
-    if scale != 1:
-        pano = pano.resize((w0 * scale, h0 * scale), Image.Resampling.NEAREST)
-    w, h = pano.size
-    ml, mt, mb = 52, 34 if title else 20, 22 + 13 * len(attributions)
-    img = Image.new("RGB", (w + ml + 8, h + mt + mb), (255, 255, 255))
-    img.paste(pano, (ml, mt))
-    d = ImageDraw.Draw(img)
-    f = font(12)
-    if title:
-        d.text((ml, 2), title, fill=(0, 0, 0), font=font(13))
-    # Azimuts : on repère les colonnes où l'azimut (déroulé) franchit un multiple de 10°
-    az_u = np.unwrap(np.radians(az_cols))
-    az_deg = np.degrees(az_u)
-    res_az = float(np.median(np.diff(az_deg))) if az_deg.size > 1 else 1.0
-    edge0 = az_deg[0] - res_az / 2
-    for k in range(math.ceil(edge0 / 10.0), math.floor((az_deg[-1] + res_az / 2) / 10.0) + 1):
-        a = k * 10.0
-        x = ml + (a - edge0) / res_az * scale
-        a360 = int(round(a)) % 360
-        name = AZ_NAMES.get(a360)
-        major = name is not None
-        for y_a, y_b in ((mt - 5 - 3 * major, mt), (mt + h, mt + h + 5 + 3 * major)):
-            d.line([(x, y_a), (x, y_b)], fill=(0, 0, 0), width=1)
-        label = name if name else f"{a360}"
-        tw = d.textlength(label, font=f)
-        col = (180, 0, 0) if major else (0, 0, 0)
-        d.text((x - tw / 2, mt + h + 8), label, fill=col, font=f)
-        if major:
-            d.text((x - tw / 2, mt - 20), label, fill=col, font=f)
-    # Élévations
-    res_el = float(el_rows[0] - el_rows[1]) if el_rows.size > 1 else 1.0
-    top = el_rows[0] + res_el / 2
-    bot = el_rows[-1] - res_el / 2
-    v = math.ceil(bot / el_step) * el_step
-    while v <= top + 1e-9:
-        y = mt + (top - v) / res_el * scale
-        d.line([(ml - 6, y), (ml, y)], fill=(0, 0, 0), width=1)
-        d.text((2, y - 7), f"{v:+.0f}°" if el_step >= 1 else f"{v:+.1f}°", fill=(0, 0, 0), font=f)
-        if abs(v) < 1e-9:  # horizontale : pointillés discrets
-            for x in range(ml, ml + w, 12):
-                d.line([(x, y), (x + 4, y)], fill=(255, 255, 255), width=1)
-        v += el_step
-    _footer(d, mt + h + 24, attributions, ml)
-    return img
-
-
-def panorama_image(
-    buf: PanoramaBuffers, title: str = "", attributions: Sequence[str] = ()
-) -> Image.Image:
-    """Panorama complet gradué (couleur requise)."""
-    if buf.color is None:
-        raise ValueError("Panorama sans couleur")
-    return graduated(buf.color, buf.spec.azimuths(), buf.spec.elevations(), title, attributions)
 
 
 def object_highlight(
@@ -146,66 +80,110 @@ def object_highlight(
     return np.clip(out, 0, 255).astype(np.uint8), mask
 
 
-def diff_image(
-    reference: PanoramaBuffers,
-    after: PanoramaBuffers,
-    objects: Sequence[SceneObject],
-    title: str = "",
-    attributions: Sequence[str] = (),
-) -> Image.Image:
-    """Panorama de différence gradué, objets surlignés et encadrés avec leur identifiant."""
-    color, _ = object_highlight(reference, after, len(objects))
-    img = graduated(
-        color, reference.spec.azimuths(), reference.spec.elevations(), title, attributions
-    )
-    d = ImageDraw.Draw(img)
-    ml, mt = 52, 34 if title else 20
-    W = reference.spec.width
+# ---------------------------------------------------------------------- vue humaine
+VIEW_BAND_BG = (246, 246, 244)
+VIEW_TICK_STEPS = (1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 45.0, 90.0)
+
+
+def _tick_step(px_per_deg: float, min_px: float = 70.0) -> float:
+    for st in VIEW_TICK_STEPS:
+        if st * px_per_deg >= min_px:
+            return st
+    return VIEW_TICK_STEPS[-1]
+
+
+def object_boxes(
+    after: PanoramaBuffers, objects: Sequence[SceneObject]
+) -> list[tuple[str, tuple[int, int, int, int]]]:
+    """Boîtes (col0, ligne0, col1, ligne1) des parties visibles de chaque objet (sans wrap)."""
+    out = []
     for i, obj in enumerate(objects):
         m = after.object_mask(i)
         if not m.any():
             continue
         rows, cols = np.nonzero(m)
-        c = np.unique(cols)
-        gaps = np.diff(np.concatenate([c, [c[0] + W]]))
-        start = int(c[(int(np.argmax(gaps)) + 1) % c.size])  # début de l'arc minimal
-        span = int(W - (gaps.max() - 1))
-        for x0 in {start, start - W} if start + span > W else {start}:
-            r0, r1 = int(np.min(rows)), int(np.max(rows))
-            box = (ml + x0 - 6, mt + r0 - 6, ml + x0 + span + 6, mt + r1 + 6)
-            d.rectangle(box, outline=(255, 0, 0), width=2)
-            d.text((box[0], box[1] - 15), obj.name or obj.id, fill=(255, 0, 0), font=font(12))
-    return img
+        out.append(
+            (
+                obj.name or obj.id,
+                (int(np.min(cols)), int(np.min(rows)), int(np.max(cols)), int(np.max(rows))),
+            )
+        )
+    return out
 
 
-def sector_crop(
+def human_view_image(
     buf: PanoramaBuffers,
-    az_start: float,
-    az_end: float,
-    el_lo: float = -4.0,
-    el_hi: float = 6.0,
-    scale: int = 3,
     title: str = "",
     attributions: Sequence[str] = (),
     color: U8 | None = None,
+    boxes: Sequence[tuple[str, tuple[int, int, int, int]]] = (),
 ) -> Image.Image:
-    """Zoom gradué sur un secteur (arc horaire az_start -> az_end, passage 0/360 géré)."""
-    spec = buf.spec
+    """Vue humaine (ADR 0011) : rendu pleine largeur, sans marge ni axe au-dessus ; bandeau
+    discret en bas (graduations d'azimut, lettres N/NE/…, titre court, attributions).
+
+    `color` remplace `buf.color` (ex. image de différence) ; `boxes` : cadres rouges libellés.
+    """
     src = buf.color if color is None else color
     if src is None:
-        raise ValueError("Panorama sans couleur")
-    span = float(np.mod(az_end - az_start, 360.0)) or 360.0
-    c0 = int(math.floor(np.mod(az_start - spec.az_start_deg, 360.0) / spec.az_res_deg))
-    cols = np.mod(np.arange(c0, c0 + int(round(span / spec.az_res_deg))), spec.width)
-    el = spec.elevations()
-    rows = np.nonzero((el >= el_lo) & (el <= el_hi))[0]
-    crop = src[np.ix_(rows, cols)]
-    az_c = np.asarray(
-        spec.az_start_deg + (np.arange(c0, c0 + cols.size) + 0.5) * spec.az_res_deg,
-        dtype=np.float64,
-    )
-    step = 1.0 if el_hi - el_lo <= 15 else 5.0
-    return graduated(crop, az_c, el[rows], title, attributions, scale=scale, el_step=step)
+        raise ValueError("Vue sans couleur")
+    spec = buf.spec
+    h, w = src.shape[:2]
+    f_lab, f_small = font(13), font(11)
+    band = 46 + (16 if title else 0) + 13 * len(attributions)
+    img = Image.new("RGB", (w, h + band), VIEW_BAND_BG)
+    img.paste(Image.fromarray(src), (0, 0))
+    d = ImageDraw.Draw(img)
+    for name, (c0, r0, c1, r1) in boxes:
+        box = (c0 - 6, r0 - 6, c1 + 6, r1 + 6)
+        d.rectangle(box, outline=(255, 0, 0), width=2)
+        d.text(
+            (box[0], max(box[1] - 17, 2)),
+            name,
+            fill=(255, 255, 255),
+            font=f_lab,
+            stroke_width=2,
+            stroke_fill=(160, 0, 0),
+        )
+    # Repère discret de l'horizontale (0°) sur les deux bords
+    y0 = (spec.el_max_deg / spec.el_res_deg) if spec.el_max_deg > 0 else None
+    if y0 is not None and 0 <= y0 <= h:
+        for xa, xb in ((0, 10), (w - 11, w - 1)):
+            d.line([(xa, y0), (xb, y0)], fill=(255, 255, 255), width=1)
+    # Graduations d'azimut
+    ppd = 1.0 / spec.az_res_deg
+    step = _tick_step(ppd)
+    minor = step / 5.0 if step / 5.0 * ppd >= 8 else step
+    a0 = spec.az_start_deg
+    a1 = a0 + spec.az_span_deg
+    k = math.ceil(a0 / minor - 1e-9)
+    while k * minor <= a1 + 1e-9:
+        a = k * minor
+        x = (a - a0) * ppd
+        k += 1
+        if x < 0 or x > w:
+            continue
+        a360 = int(round(a)) % 360
+        is_major = abs(a / step - round(a / step)) < 1e-6
+        card: str | None = AZ_NAMES.get(a360) if abs(a - round(a)) < 1e-6 else None
+        tick = 9 if is_major else 4
+        d.line([(x, h), (x, h + tick)], fill=(90, 90, 90), width=1)
+        if is_major or card:
+            label = f"{a360}°"
+            tw = d.textlength(label, font=f_small)
+            if x - tw / 2 >= 2 and x + tw / 2 <= w - 2:  # pas de libellé tronqué au bord
+                d.text((x - tw / 2, h + 11), label, fill=(60, 60, 60), font=f_small)
+            if card:
+                tw = d.textlength(card, font=f_lab)
+                xt = min(max(x - tw / 2, 2), w - tw - 2)
+                d.text((xt, h + 25), card, fill=(170, 20, 20), font=f_lab)
+    y = h + 44
+    if title:
+        d.text((6, y), title, fill=(30, 30, 30), font=f_lab)
+        y += 16
+    for line in attributions:
+        d.text((6, y), line, fill=(110, 110, 110), font=f_small)
+        y += 13
+    return img
 
 
 # ---------------------------------------------------------------------- heatmap

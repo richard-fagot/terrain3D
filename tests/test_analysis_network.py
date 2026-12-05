@@ -169,10 +169,9 @@ def test_panorama_shows_far_relief(run):
     assert far.any(axis=0).mean() > 0.3  # relief lointain visible sur ≥ 30 % du secteur
     assert np.nanmax(np.where(far, ref.depth[:, cols], np.nan)) > 50_000
     for n in (
-        "panorama_avant.png",
-        "panorama_apres.png",
-        "panorama_diff.png",
-        "panorama_secteur.png",
+        "vue_terrasse_avant.png",
+        "vue_terrasse_apres.png",
+        "vue_terrasse_diff.png",
         "panorama_buffers.npz",
     ):
         assert (OUT / n).is_file()

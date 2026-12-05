@@ -21,8 +21,8 @@ from __future__ import annotations
 
 import math
 import warnings
-from collections.abc import Sequence
-from dataclasses import replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -65,6 +65,51 @@ CLASS_COLORS = {
 HAZE_DISTANCE_M = 30_000.0
 HAZE_MAX = 0.7  # brume maximale (le relief à 100 km reste lisible)
 RIDGE_DEPTH_RATIO = 1.25
+
+
+@dataclass(frozen=True, slots=True)
+class RenderStyle:
+    """Paramètres de colorisation (n'affectent ni la profondeur ni les ID).
+
+    `PANORAMA_STYLE` (défaut) : panorama d'analyse lisible (liserés de crête marqués).
+    `NATURAL_STYLE` : vue humaine (ADR 0011) : ciel en dégradé exponentiel, perspective
+    atmosphérique bleutée, ombrage doux, ortho interpolée, liserés discrets.
+    """
+
+    sky_horizon: tuple[float, float, float] = (205.0, 225.0, 245.0)
+    sky_zenith: tuple[float, float, float] = (95.0, 150.0, 215.0)
+    sky_scale_deg: float = 30.0  # linéaire jusqu'à cette élévation (ou e-folding si exp)
+    sky_exponential: bool = False
+    haze_color: tuple[float, float, float] = (205.0, 225.0, 245.0)
+    haze_distance_m: float = HAZE_DISTANCE_M
+    haze_max: float = HAZE_MAX
+    crest_factor: float = 0.55  # assombrissement du liseré de crête (1 = aucun)
+    crest_ratio: float = RIDGE_DEPTH_RATIO
+    ortho_bilinear: bool = False
+    ortho_light: tuple[float, float] = (0.75, 0.25)  # couleur × (a + b·ombrage)
+    far_light: tuple[float, float] = (0.35, 0.65)
+    natural_tint: bool = False  # hors ortho : teinte paysagère plutôt que la moyenne de l'ortho
+    near_blend_m: tuple[float, float] = (1000.0, 4000.0)  # raccord ortho -> hypsométrie
+    far_saturation: float = 1.0  # saturation de la teinte hypsométrique (1 = inchangée)
+
+
+PANORAMA_STYLE = RenderStyle()
+NATURAL_STYLE = RenderStyle(
+    sky_horizon=(214.0, 228.0, 240.0),
+    sky_zenith=(78.0, 128.0, 196.0),
+    sky_scale_deg=14.0,
+    sky_exponential=True,
+    haze_color=(178.0, 196.0, 218.0),
+    haze_distance_m=22_000.0,
+    haze_max=0.78,
+    crest_factor=1.0,  # pas de liseré : la brume sépare les plans successifs
+    ortho_bilinear=True,
+    ortho_light=(0.8, 0.35),
+    far_light=(0.4, 0.7),
+    natural_tint=True,
+    near_blend_m=(300.0, 3000.0),
+    far_saturation=0.75,
+)
 
 
 def place_viewpoint(scene: TerrainScene, viewpoint: Viewpoint) -> Viewpoint:
@@ -124,8 +169,10 @@ class RayMarchRenderer:
         above_ground_threshold_m: float = ABOVE_GROUND_THRESHOLD_M,
         light_az_deg: float = 315.0,
         light_alt_deg: float = 45.0,
+        style: RenderStyle = PANORAMA_STYLE,
     ) -> None:
-        """Paramètres du lancer de rayons (pas, lot mémoire, horizon, courbure, lumière)."""
+        """Paramètres du lancer de rayons (pas, lot mémoire, horizon, courbure, lumière) ;
+        `style` : colorisation (`PANORAMA_STYLE` par défaut, `NATURAL_STYLE` pour la vue)."""
         self.min_step_frac = min_step_frac
         self.max_step_frac = max_step_frac
         self.chunk_elems = chunk_elems
@@ -135,6 +182,7 @@ class RayMarchRenderer:
         self.earth_radius_m = earth_radius_m
         self.above_ground_threshold_m = above_ground_threshold_m
         self.light = light_vector(light_az_deg, light_alt_deg)
+        self.style = style
 
     # ------------------------------------------------------------------ API publique
     def render(
@@ -446,13 +494,20 @@ class RayMarchRenderer:
         dems: Sequence[Raster],
     ) -> NDArray[np.uint8]:
         """Couleur (H, W, 3) : ortho + ombrage (scène), hypsométrie + ombrage (lointain),
-        perspective aérienne, liseré sur les lignes de crête."""
+        perspective aérienne, liseré sur les lignes de crête (selon `self.style`)."""
+        st = self.style
         H, W = ids.shape
         el = spec.elevations()
-        t = np.clip(el / 30.0, 0.0, 1.0)[:, None, None]
-        sky = SKY_HORIZON * (1 - t) + SKY_ZENITH * t
+        if st.sky_exponential:
+            t = (1.0 - np.exp(-np.clip(el, 0.0, None) / st.sky_scale_deg))[:, None, None]
+        else:
+            t = np.clip(el / st.sky_scale_deg, 0.0, 1.0)[:, None, None]
+        sky_h, sky_z = np.array(st.sky_horizon), np.array(st.sky_zenith)
+        sky = sky_h * (1 - t) + sky_z * t
         out = np.broadcast_to(sky, (H, W, 3)).copy()
         az_rad = np.radians(spec.azimuths())
+        has_ortho = scene.ortho is not None and scene.ortho.data.ndim == 3
+        sample = _sample_rgb_bilinear if st.ortho_bilinear else _sample_rgb
 
         def hit_xy(
             mask: NDArray[np.bool_],
@@ -465,9 +520,11 @@ class RayMarchRenderer:
         if terrain.any():
             rr, cc, x, y = hit_xy(terrain)
             rgb = None
-            if scene.ortho is not None and scene.ortho.data.ndim == 3:
-                rgb = _sample_rgb(scene.ortho, x, y)
-            shade = GridSampler(hillshade(scene.dsm, self.light)).nearest(x, y)
+            if has_ortho:
+                assert scene.ortho is not None
+                rgb = sample(scene.ortho, x, y)
+            hs = GridSampler(hillshade(scene.dsm, self.light))
+            shade = hs.bilinear(x, y) if st.ortho_bilinear else hs.nearest(x, y)
             shade = np.nan_to_num(shade, nan=0.7)
             if rgb is None:
                 base = np.where(
@@ -477,15 +534,17 @@ class RayMarchRenderer:
                 )
                 rgb = base * (0.45 + 0.55 * shade)[:, None]
             else:
-                rgb = rgb * (0.75 + 0.25 * shade)[:, None]
+                rgb = rgb * (st.ortho_light[0] + st.ortho_light[1] * shade)[:, None]
             out[rr, cc] = rgb
         far = ids == SurfaceClass.FAR_HORIZON
         out[far] = CLASS_COLORS[SurfaceClass.FAR_HORIZON]
         ortho_mean = None
-        if scene.ortho is not None and scene.ortho.data.ndim == 3:
+        if has_ortho:
+            assert scene.ortho is not None
             ortho_mean = (
                 np.asarray(scene.ortho.data[..., :3], dtype=np.float64).reshape(-1, 3).mean(axis=0)
             )
+        b0, b1 = st.near_blend_m
         for k, dem in enumerate(dems):
             m = far & (layer == k + 1)
             if not m.any():
@@ -493,28 +552,40 @@ class RayMarchRenderer:
             rr, cc, x, y = hit_xy(m)
             g = GridSampler(dem)
             z = np.nan_to_num(g.bilinear(x, y), nan=0.0)
-            shade = np.nan_to_num(GridSampler(hillshade(dem, self.light)).nearest(x, y), nan=0.7)
+            hs = GridSampler(hillshade(dem, self.light))
+            shade = hs.bilinear(x, y) if st.ortho_bilinear else hs.nearest(x, y)
+            shade = np.nan_to_num(shade, nan=0.7)
             tint = hypsometric(z)
-            light = 0.35 + 0.65 * shade
+            if st.far_saturation != 1.0:
+                gray = tint.mean(axis=1, keepdims=True)
+                tint = gray + st.far_saturation * (tint - gray)
+            light = st.far_light[0] + st.far_light[1] * shade
             if ortho_mean is not None:
-                # Raccord scène / anneaux : près de la scène, teinte moyenne de l'ortho, puis
-                # transition vers l'hypsométrie entre 1 et 5 km
-                in_ortho = _sample_rgb_inside(scene.ortho, x, y) if scene.ortho else None
-                w = np.clip((hdist[rr, cc] - 1000.0) / 4000.0, 0.0, 1.0)[:, None]
-                near_tint = ortho_mean[None, :] if in_ortho is None else in_ortho
+                assert scene.ortho is not None
+                # Raccord scène / anneaux : près de la scène, couleur de l'ortho (ou sa teinte
+                # moyenne / une teinte paysagère hors emprise), puis hypsométrie au loin
+                w = np.clip((hdist[rr, cc] - b0) / max(b1 - b0, 1.0), 0.0, 1.0)[:, None]
+                fallback = (
+                    0.5 * ortho_mean + 0.5 * hypsometric(np.asarray([0.0]))[0]
+                    if st.natural_tint
+                    else ortho_mean
+                )
+                in_ortho = _sample_rgb_inside(scene.ortho, x, y, fallback, sample)
+                near_tint = fallback[None, :] if in_ortho is None else in_ortho
                 tint = (1 - w) * near_tint + w * tint
-                # même éclairage que la scène (ortho × 0,75–1) près, puis ombrage lointain
-                light = (1 - w[:, 0]) * (0.75 + 0.25 * shade) + w[:, 0] * light
+                near_light = st.ortho_light[0] + st.ortho_light[1] * shade
+                light = (1 - w[:, 0]) * near_light + w[:, 0] * light
             out[rr, cc] = tint * light[:, None]
         # Perspective aérienne : brume croissante, plafonnée pour garder le relief lointain
         d = np.where(np.isfinite(depth), depth, 0.0).astype(np.float64)
-        haze = (HAZE_MAX * (1.0 - np.exp(-d / HAZE_DISTANCE_M)))[..., None]
-        out = out * (1 - haze) + SKY_HORIZON[None, None, :] * haze
+        haze = (st.haze_max * (1.0 - np.exp(-d / st.haze_distance_m)))[..., None]
+        out = out * (1 - haze) + np.array(st.haze_color)[None, None, :] * haze
         # Liseré de crête : le pixel du dessus est nettement plus lointain (ou du ciel)
-        d_up = np.vstack([np.full((1, W), np.inf), depth[:-1]]).astype(np.float64)
-        solid = ids != SurfaceClass.SKY
-        crest = solid & (d_up > RIDGE_DEPTH_RATIO * np.where(solid, depth, np.inf))
-        out[crest] *= 0.55
+        if st.crest_factor < 1.0:
+            d_up = np.vstack([np.full((1, W), np.inf), depth[:-1]]).astype(np.float64)
+            solid = ids != SurfaceClass.SKY
+            crest = solid & (d_up > st.crest_ratio * np.where(solid, depth, np.inf))
+            out[crest] *= st.crest_factor
         return np.clip(out, 0, 255).astype(np.uint8)
 
 
@@ -534,16 +605,25 @@ def hypsometric(z: F64) -> F64:
     return np.stack([np.interp(z, stops, cols[:, i]) for i in range(3)], axis=-1)
 
 
-def _sample_rgb_inside(ortho: Raster, x: F64, y: F64) -> F64 | None:
-    """Couleur de l'ortho là où elle existe, `None` si aucun point n'est dans l'emprise."""
+def _sample_rgb_inside(
+    ortho: Raster,
+    x: F64,
+    y: F64,
+    fallback: F64 | None = None,
+    sample: Callable[[Raster, F64, F64], F64 | None] | None = None,
+) -> F64 | None:
+    """Couleur de l'ortho là où elle existe (`fallback`, défaut la moyenne, ailleurs) ;
+    `None` si aucun point n'est dans l'emprise."""
     r, c = ortho.transform.xy_to_rc(x, y)
     rows, cols = ortho.shape
     inside = (r >= -0.5) & (r <= rows - 0.5) & (c >= -0.5) & (c <= cols - 0.5)
     if not inside.any():
         return None
-    mean = np.asarray(ortho.data[..., :3], dtype=np.float64).reshape(-1, 3).mean(axis=0)
-    rgb = np.broadcast_to(mean, (x.size, 3)).copy()
-    rgb[inside] = np.asarray(_sample_rgb(ortho, x[inside], y[inside]), dtype=np.float64)
+    if fallback is None:
+        fallback = np.asarray(ortho.data[..., :3], dtype=np.float64).reshape(-1, 3).mean(axis=0)
+    rgb = np.broadcast_to(fallback, (x.size, 3)).copy()
+    fn = sample or _sample_rgb
+    rgb[inside] = np.asarray(fn(ortho, x[inside], y[inside]), dtype=np.float64)
     return rgb
 
 
@@ -553,3 +633,25 @@ def _sample_rgb(ortho: Raster, x: F64, y: F64) -> F64 | None:
     ri = np.clip(np.rint(r), 0, rows - 1).astype(np.int64)
     ci = np.clip(np.rint(c), 0, cols - 1).astype(np.int64)
     return np.asarray(ortho.data[ri, ci, :3], dtype=np.float64)
+
+
+def _sample_rgb_bilinear(ortho: Raster, x: F64, y: F64) -> F64 | None:
+    """Ortho interpolée bilinéairement (bords prolongés) : pas de gros pixels au premier plan."""
+    r, c = ortho.transform.xy_to_rc(x, y)
+    rows, cols = ortho.shape
+    r = np.clip(r, 0.0, rows - 1.0)
+    c = np.clip(c, 0.0, cols - 1.0)
+    r0 = np.minimum(np.floor(r).astype(np.int64), max(rows - 2, 0))
+    c0 = np.minimum(np.floor(c).astype(np.int64), max(cols - 2, 0))
+    r1 = np.minimum(r0 + 1, rows - 1)
+    c1 = np.minimum(c0 + 1, cols - 1)
+    fr = (r - r0)[:, None]
+    fc = (c - c0)[:, None]
+    d = ortho.data
+    v00 = d[r0, c0, :3].astype(np.float64)
+    v01 = d[r0, c1, :3].astype(np.float64)
+    v10 = d[r1, c0, :3].astype(np.float64)
+    v11 = d[r1, c1, :3].astype(np.float64)
+    top = v00 * (1 - fc) + v01 * fc
+    bot = v10 * (1 - fc) + v11 * fc
+    return np.asarray(top * (1 - fr) + bot * fr, dtype=np.float64)

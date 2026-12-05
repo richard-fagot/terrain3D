@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import pickle
 import zipfile
@@ -178,7 +179,8 @@ def test_scene_key_depends_on_scene_options() -> None:
         pl.PipelineOptions(mid_radius_m=0.0),
         pl.PipelineOptions(mid_radius_m=1000.0),
         pl.PipelineOptions(mid_resolution_m=10.0),
-        pl.PipelineOptions(mid_surface="dtm"),
+        pl.PipelineOptions(mid_surface="dsm"),
+        pl.PipelineOptions(relief="sursol"),
         pl.PipelineOptions(far_radius_m=5000.0),
         pl.PipelineOptions(far_resolution_m=100.0),
         pl.PipelineOptions(resolution_m=1.0),
@@ -188,6 +190,10 @@ def test_scene_key_depends_on_scene_options() -> None:
         assert pl.scene_key(s, opt) != base, opt
     # les options de maillage ne changent pas la scène
     assert pl.scene_key(s, pl.PipelineOptions(max_error_m=2.0, near_radius_m=10.0)) == base
+    # relief « sol » (défaut) = anneau intermédiaire en MNT : même scène que mid_surface="dtm"
+    assert pl.scene_key(s, pl.PipelineOptions(mid_surface="dtm")) == base
+    # les paramètres de vue ne changent pas la scène
+    assert pl.scene_key(s, pl.PipelineOptions(view_el_max_deg=40.0)) == base
 
 
 def test_mid_radius_change_invalidates_scene_cache(tmp_path: Path) -> None:
@@ -295,7 +301,13 @@ def test_generate_passes_mesh_settings_and_warns_under_canopy(tmp_path: Path) ->
     s = Session(bbox=BBOX, viewpoints=[pl.make_viewpoint("pv1", 550050.0, 6237750.0, 1.1)])
     gen = pl.generate_terrain(s, tmp_path, acquire_fn=fake, export_fn=fake_export)
     assert seen == {"near_radius": 60.0, "max_error": 0.5}
+    # relief « sol » (défaut) : l'avertissement de canopée n'a pas de sens
+    assert not any("canopée" in w for w in gen.warnings)
+    assert json.loads((tmp_path / "metadata.json").read_text())["relief"] == "sol"
+    sursol = pl.PipelineOptions(relief="sursol", use_scene_cache=False)
+    gen = pl.generate_terrain(s, tmp_path, acquire_fn=fake, export_fn=fake_export, options=sursol)
     assert any("canopée" in w for w in gen.warnings)
+    assert json.loads((tmp_path / "metadata.json").read_text())["relief"] == "sursol"
 
 
 def test_generate_without_viewpoint_passes_bbox_center_as_full_resolution(tmp_path: Path) -> None:
@@ -369,3 +381,41 @@ def test_heatmap_recommendation_none_in_sector() -> None:
     rec = pl.heatmap_recommendation(best)
     assert rec.sector is None and rec.overall_out_of_sector
     assert "aucune" in pl.heatmap_summary(best, 30.0).lower()
+
+
+def test_relief_drives_mid_surface_and_analysis_kwargs(tmp_path: Path) -> None:
+    calls: list[dict] = []  # type: ignore[type-arg]
+    seen: dict[str, object] = {}
+
+    def fake(bbox, vps=(), far=0.0, progress=None, **kw):  # type: ignore[no-untyped-def]
+        calls.append(kw)
+        return AcquisitionResult(make_scene(100.0), [], {}, set())
+
+    def fake_analysis(*a, **kw):  # type: ignore[no-untyped-def]
+        seen.update(kw)
+        return "ok"
+
+    s = Session(bbox=BBOX, viewpoints=[pl.make_viewpoint("pv1", 550050.0, 6237750.0, 1.1)])
+    opt = pl.PipelineOptions(use_scene_cache=False)
+    pl.analyze(s, None, tmp_path, options=opt, acquire_fn=fake, analysis_fn=fake_analysis)
+    assert calls[-1]["mid_surface"] == "dtm"  # relief « sol » par défaut
+    assert seen["relief"] == "sol"
+    assert (seen["view_el_min_deg"], seen["view_el_max_deg"]) == (-20.0, 25.0)
+    assert seen["view_margin_deg"] == 5.0
+    opt = pl.PipelineOptions(
+        use_scene_cache=False, relief="sursol", view_el_min_deg=-10.0, view_el_max_deg=30.0
+    )
+    pl.analyze(s, None, tmp_path, options=opt, acquire_fn=fake, analysis_fn=fake_analysis)
+    assert "mid_surface" not in calls[-1]  # défaut d'acquire() (MNS)
+    assert seen["relief"] == "sursol" and seen["view_el_max_deg"] == 30.0
+    # un argument explicite l'emporte sur les options
+    pl.analyze(s, make_scene(100.0), tmp_path, options=opt, analysis_fn=fake_analysis, relief="sol")
+    assert seen["relief"] == "sol"
+
+
+def test_pipeline_options_validate_relief_and_view() -> None:
+    with pytest.raises(ValueError):
+        pl.PipelineOptions(relief="mns")
+    with pytest.raises(ValueError):
+        pl.PipelineOptions(view_el_min_deg=1.0)
+    assert pl.PipelineOptions(relief="SURSOL").relief == "sursol"

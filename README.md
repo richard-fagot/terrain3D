@@ -177,8 +177,8 @@ Les résultats s'affichent sous « Résultats » :
 
 - **Avertissements** (dépliés) : replis, trous comblés, points de vue hors grille, et
   l'avertissement « sous la canopée » décrit ci-dessous ;
-- **panoramas** : « Avant (référence) », « Après (avec objets) », « Zoom sur le secteur d'intérêt »
-  et, repliée, « Différence surlignée » (un menu « Point de vue » apparaît s'il y en a plusieurs) ;
+- **vues humaines** (une par secteur d'intérêt) : « Avant », « Après (avec objets) » et, repliée,
+  « Objets surlignés » (un menu « Point de vue » apparaît s'il y en a plusieurs) ;
 - **Métriques** : une ligne par objet et point de vue, et le score moyen pondéré ;
 - **Carte de chaleur** : meilleure position **dans le secteur d'intérêt** (score validé), puis la
   meilleure position globale avec la mention « hors secteur » si elle n'est pas dans le secteur, et
@@ -198,6 +198,8 @@ Si la différence MNS − MNT au point de vue dépasse la hauteur d'œil (arbre,
 point de vue), un avertissement le signale : dans la section « Résultats » de l'interface, et sur
 stderr avec la CLI. Le panorama est alors partiellement masqué : déplacer le point de vue ou
 relever la hauteur d'œil. Le même chiffre est écrit dans `metadata.json` (`dsm_minus_dtm_m`).
+Cet avertissement n'est émis qu'en relief « sursol » : en relief « sol » (défaut, ADR 0011),
+arbres et bâti sont ignorés et ne peuvent pas masquer la vue.
 
 ### Sessions
 
@@ -367,15 +369,14 @@ Le dossier d'analyse (`run_analysis`) contient :
 |---|---|
 | `horizon_<pv>.csv` | Horizon par azimut : azimut, élévation (°), distance de crête (m). L'en-tête donne la cascade de MNT, la convergence γ et les attributions. |
 | `horizon_<pv>.png` | Profil d'horizon, attributions en pied d'image. |
-| `panorama_avant.png` | Panorama de référence, sans objet. |
-| `panorama_apres.png` | Panorama avec les objets. |
-| `panorama_diff.png` | Différence entre les deux, objets surlignés. |
-| `panorama_secteur.png` | Zoom ×3 sur le secteur d'intérêt (`panorama_secteur1.png` pour le second secteur). |
-| `panorama_buffers.npz` | Buffers profondeur et ID avant/après, azimuts et élévations. |
+| `vue_<pv>_avant.png` | Vue humaine du secteur, sans objet : ce que voit une personne à hauteur d'œil en tournant la tête d'un bord à l'autre du secteur (± 5°), de −20° à +25° (ADR 0011). Second secteur : suffixe `_s2`. Sans secteur : 90° centrés sur le premier objet visible, sinon plein sud. |
+| `vue_<pv>_apres.png` | Même cadrage, avec les objets. |
+| `vue_<pv>_diff.png` | Même cadrage, objets surlignés (seulement s'il y a des objets). |
+| `panorama_buffers.npz` | Buffers 360° profondeur et ID avant/après (base des métriques), azimuts et élévations. |
 | `heatmap_<objet>.tif` | Score d'impact par position, GeoTIFF EPSG:2154 (NaN = position exclue). |
 | `heatmap_<objet>.png` | Carte de chaleur superposée à l'ortho, top 5 et meilleure position dans le secteur. |
 | `panoramax_controle.jpg` | Photo 360° Panoramax avec la ligne d'horizon calculée (seulement si une photo est fournie). |
-| `rapport.html` | Rapport autonome : points de vue, métriques, panoramas, heatmap, contrôle Panoramax, limites, sources et attributions. |
+| `rapport.html` | Rapport autonome : relief utilisé, points de vue, métriques, vues humaines, heatmap, contrôle Panoramax, limites, sources et attributions. |
 
 Avec plusieurs points de vue, les panoramas, les buffers et le contrôle Panoramax portent le
 suffixe `_<pv>`. Le script `import_blender.py --render` écrit en plus `renders/` (vue d'ensemble,

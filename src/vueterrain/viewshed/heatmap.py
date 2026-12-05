@@ -110,8 +110,15 @@ class ProjectionHeatmapComputer:
         step_m: float = 1.0,
         max_slope_pct: float = 15.0,
         progress: ProgressCallback | None = None,
+        *,
+        exclusion_scene: TerrainScene | None = None,
     ) -> HeatmapResult:
-        """Carte de chaleur : positions au pas `step_m`, exclusions, top N validé."""
+        """Carte de chaleur : positions au pas `step_m`, exclusions, top N validé.
+
+        `exclusion_scene` (extension, ADR 0011) : scène dont le MNH sert à l'exclusion
+        « sursol » (défaut `scene`). En relief « sol », `scene` est la scène sol nu (scores sur
+        le MNT) et `exclusion_scene` la scène réelle : pas d'objet sur un toit ou dans un arbre.
+        """
         if len(viewpoints) != len(references) or not viewpoints:
             raise ValueError("Il faut autant de panoramas de référence que de points de vue (>0)")
         vps = [place_viewpoint(scene, v) for v in viewpoints]
@@ -146,7 +153,7 @@ class ProjectionHeatmapComputer:
         # au micro-relief du LiDAR 0,5 m, contrairement au max de la pente locale)
         design = np.column_stack([np.ones(len(probes)), probes[:, 0], probes[:, 1]])
         fit = np.linalg.pinv(design)  # (3, M)
-        chm_s = GridSampler(scene.canopy_height())
+        chm_s = GridSampler((exclusion_scene or scene).canopy_height())
         out_box = np.zeros(n, bool)
         steep = np.zeros(n, bool)
         above = np.zeros(n, bool)

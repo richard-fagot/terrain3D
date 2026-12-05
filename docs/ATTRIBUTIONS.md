@@ -42,7 +42,7 @@ constantes du code (`vueterrain.analysis.attributions`).
 | `heatmap_<objet>.tif` | Balise `VUETERRAIN_ATTRIBUTION` | `analysis/run.py` |
 | `horizon_<pv>.csv` | Lignes `# source:` et `# attribution:` en tête de fichier | `horizon/io.py` (`write_horizon_csv`) |
 | `horizon_<pv>.png` | Attributions en pied d'image et métadonnée PNG `Copyright` | `horizon/io.py` (`horizon_to_png`) |
-| `panorama_*.png`, `heatmap_<objet>.png` | Attributions en pied d'image et métadonnée PNG `Copyright` | `analysis/images.py` (`save_png`, pieds d'image) |
+| `vue_*.png`, `heatmap_<objet>.png` | Attributions en pied d'image et métadonnée PNG `Copyright` | `analysis/images.py` (`save_png`, pieds d'image) |
 | `panoramax_controle*.jpg` | Légende : photo, auteur, licence CC-BY-SA 4.0, date | `analysis/panoramax.py` |
 | `metadata.json` | `attributions`, `licenses`, `provenance` (source, couche, licence, notes) pour chaque couche | `export/metadata.py` (`build_metadata`) |
 | `rapport.html` | Tableau « Sources, précision et replis » avec licence par couche, section « Attributions et licences » avec liens, paragraphe sur les données IGN, OSM, Panoramax et Copernicus | `analysis/report.py` |

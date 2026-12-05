@@ -3,11 +3,15 @@
 `run_analysis(scene, viewpoints, objects, out_dir)` :
 
 1. pose les points de vue et les objets sur le MNT (`ground_z`, `base_z`) ;
-2. par point de vue : horizon (`horizon_<pv>.csv/.png`), panorama de référence et avec objets
-   (`panorama_avant/apres/diff[_<pv>].png`, zoom secteur, buffers `.npz`), métriques ;
+2. par point de vue : horizon (`horizon_<pv>.csv/.png`), panorama 360° de référence et avec
+   objets (buffers `panorama_buffers[_<pv>].npz`, base des métriques), métriques, et une **vue
+   humaine** par secteur (`vue_<pv>_avant/apres/diff[_s2].png`, ADR 0011) ;
 3. carte de chaleur optionnelle pour un objet (`heatmap_<objet>.tif/.png`), top 5 validé ;
 4. contrôle Panoramax optionnel (`panoramax_controle[_<pv>].jpg`) ;
 5. rapport HTML autonome (`rapport.html`).
+
+Relief (ADR 0011) : `relief="sol"` (défaut) rend et évalue sur le MNT seul (scène dérivée
+MNS := MNT) ; l'exclusion « sursol » de la heatmap utilise toujours le vrai MNS.
 
 Aucun accès réseau : les photos Panoramax sont fournies par l'appelant
 (`find_control_photos` ou `acquire(..., with_panoramax=True)`).
@@ -27,11 +31,11 @@ import numpy as np
 from vueterrain.analysis.attributions import attributions_for, scene_provenance
 from vueterrain.analysis.geotiff import write_float_geotiff
 from vueterrain.analysis.images import (
-    diff_image,
     heatmap_overlay,
-    panorama_image,
+    human_view_image,
+    object_boxes,
+    object_highlight,
     save_png,
-    sector_crop,
 )
 from vueterrain.analysis.panoramax import PanoramaxCheck, panoramax_control
 from vueterrain.domain import (
@@ -57,13 +61,34 @@ from vueterrain.horizon import (
     write_horizon_csv,
 )
 from vueterrain.viewshed import (
+    NATURAL_STYLE,
     PanoramaImpactEvaluator,
     ProjectionHeatmapComputer,
     RayMarchRenderer,
+    ViewFrame,
+    first_visible_object_azimuth,
     in_sector_xy,
     meridian_convergence_deg,
+    render_scene_for,
+    validate_relief,
+    validate_view_field,
+    view_frames,
+    view_spec,
 )
 from vueterrain.viewshed.render import place_object
+from vueterrain.viewshed.view import (
+    DEFAULT_RELIEF,
+    DEFAULT_VIEW_CENTER_DEG,
+    DEFAULT_VIEW_EL_MAX_DEG,
+    DEFAULT_VIEW_EL_MIN_DEG,
+    DEFAULT_VIEW_MARGIN_DEG,
+    DEFAULT_VIEW_RES_DEG,
+)
+
+RELIEF_LABELS = {
+    "sol": "sol nu (MNT : arbres et bâti ignorés)",
+    "sursol": "sursol (MNS : arbres et bâti inclus)",
+}
 
 if TYPE_CHECKING:
     from vueterrain.acquisition import Panoramax360
@@ -155,6 +180,8 @@ class AnalysisResult:
     heatmap_in_sector_count: int = 0  # positions candidates (non exclues) dans un secteur
     heatmap_zero_in_sector: int = 0  # dont score estimé nul
     heatmap_initial_in_sector: bool | None = None
+    relief: str = DEFAULT_RELIEF  # "sol" (MNT seul) ou "sursol" (MNS), ADR 0011
+    view_frames: dict[str, list[ViewFrame]] = field(default_factory=dict)  # cadrages des vues
 
     def metrics_for(self, object_id: str) -> list[ObjectMetrics]:
         """Métriques de l'objet `object_id`, tous points de vue confondus."""
@@ -209,6 +236,17 @@ def _resolve_template(
     raise ValueError(f"heatmap_for : objet « {heatmap_for} » inconnu")
 
 
+def _view_title(vp: Viewpoint, fr: ViewFrame, relief: str) -> str:
+    """Titre court d'une vue : point de vue, hauteur d'œil, secteur, relief."""
+    if fr.sector is not None:
+        sect = f"secteur {fr.sector.az_start:g}°–{fr.sector.az_end:g}°"
+    else:
+        sect = f"vue centrée sur {fr.center_deg:.0f}°"
+    eye = f"{vp.eye_height:.2f}".replace(".", ",")
+    rel = "sol nu" if relief == "sol" else "sursol"
+    return f"{vp.label or vp.id} · œil à {eye} m · {sect} (az. Lambert-93) · relief {rel}"
+
+
 def run_analysis(
     scene: TerrainScene,
     viewpoints: Sequence[Viewpoint],
@@ -228,8 +266,20 @@ def run_analysis(
     panoramax_max_distance_m: float = 1_000.0,
     write_report: bool = True,
     embed_images: bool = True,
+    relief: str = DEFAULT_RELIEF,
+    view_el_min_deg: float = DEFAULT_VIEW_EL_MIN_DEG,
+    view_el_max_deg: float = DEFAULT_VIEW_EL_MAX_DEG,
+    view_margin_deg: float = DEFAULT_VIEW_MARGIN_DEG,
+    view_res_deg: float = DEFAULT_VIEW_RES_DEG,
 ) -> AnalysisResult:
     """Analyse complète ; voir la docstring du module.
+
+    * `relief` : "sol" (défaut, MNT seul pour le rendu, les métriques et la heatmap) ou
+      "sursol" (MNS). Les exclusions « sursol » de la heatmap lisent toujours le vrai MNS.
+    * Vue humaine (ADR 0011) : champ vertical `view_el_min_deg` < 0 < `view_el_max_deg`
+      (±60° max), marge `view_margin_deg` de part et d'autre du secteur, `view_res_deg` °/px
+      sur les deux axes. Fichiers `vue_<pv>_avant/apres[/diff][_s<k>].png`, clés
+      `vue_avant[_s<k>]:<pv>` etc. de `files`.
 
     * `heatmap_for` : id d'un objet de `objects` (sa position = position initiale) ou un
       `SceneObject` gabarit.
@@ -241,12 +291,18 @@ def run_analysis(
     * `progress(étape, fraction 0..1)`.
     """
     t_all = time.perf_counter()
+    relief = validate_relief(relief)
+    validate_view_field(view_el_min_deg, view_el_max_deg)
+    if view_margin_deg < 0 or view_res_deg <= 0:
+        raise ValueError("view_margin_deg doit être >= 0 et view_res_deg > 0")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     spec = spec or PanoramaSpec()
     renderer = RayMarchRenderer()
+    view_renderer = RayMarchRenderer(style=NATURAL_STYLE)
     evaluator = PanoramaImpactEvaluator()
     dems = renderer.far_dems(scene, far_dems)
+    rscene = render_scene_for(scene, relief)  # scène de rendu et d'évaluation
 
     def report_progress(step: str, frac: float) -> None:
         if progress:
@@ -258,18 +314,27 @@ def run_analysis(
     vps, msgs = place_viewpoints(scene, viewpoints, dems)
     objs = [place_object(scene, o) for o in objects]
     res = AnalysisResult(out, vps, objs, params, provenance=provenance, attributions=attrib)
+    res.relief = relief
     res.warnings.extend(scene.warnings)
     res.warnings.extend(msgs)
+    if relief == "sol" and any("MNS" in surface_kind(d) for d in scene.mid_dems):
+        res.warnings.append(
+            "Relief « sol » demandé mais l'anneau intermédiaire est un MNS (sursol inclus) : "
+            "réacquérir la scène avec mid_surface='dtm' (fait automatiquement par le pipeline)"
+        )
     if vps:
         x0, y0 = vps[0].x, vps[0].y
+        near_src = scene.dtm if relief == "sol" else scene.dsm
         res.rings.append(
             RingInfo(
                 "Scène (zone proche)",
-                scene.dsm.res,
-                "MNS (sursol inclus) ; objets posés sur le MNT",
-                "; ".join(dict.fromkeys(f"{p.source} [{p.layer}]" for p in scene.dsm.provenance))
+                near_src.res,
+                "MNT (sol nu) ; objets posés sur le MNT"
+                if relief == "sol"
+                else "MNS (sursol inclus) ; objets posés sur le MNT",
+                "; ".join(dict.fromkeys(f"{p.source} [{p.layer}]" for p in near_src.provenance))
                 or "?",
-                reach_distance(scene.dsm.bbox, x0, y0),
+                reach_distance(near_src.bbox, x0, y0),
             )
         )
         for d in dems:
@@ -304,51 +369,62 @@ def run_analysis(
         )
         res.timings[f"horizon:{vp.id}"] = time.perf_counter() - t0
 
-        # Panoramas
+        # Panorama 360° d'analyse (buffers, métriques)
         t0 = time.perf_counter()
         report_progress(f"panorama {vp.id}", base + 0.2 / n_steps)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            ref = renderer.render(scene, vp, spec, far_dems=dems)
+            ref = renderer.render(rscene, vp, spec, far_dems=dems, with_color=False)
         for w in caught:
             msg = str(w.message)
             if msg not in res.warnings:
                 res.warnings.append(msg)
-        after = renderer.composite_objects(ref, scene, vp, objs)
+        after = renderer.composite_objects(ref, rscene, vp, objs, with_color=False)
         res.timings[f"panorama:{vp.id}"] = time.perf_counter() - t0
         metrics = evaluator.evaluate(ref, after, objs, vp, params)
         res.metrics.extend(metrics)
         res.per_viewpoint[vp.id] = ViewpointResult(vp, horizon, ref, after, metrics)
 
+        # Vues humaines (une par secteur ; sans secteur : premier objet visible, sinon sud)
         t0 = time.perf_counter()
-        report_progress(f"images {vp.id}", base + 0.6 / n_steps)
-        title = (
-            f"PV {vp.label or vp.id} – œil {vp.eye_z:.2f} m NGF – azimuts : nord du quadrillage "
-            f"L93 (az. vrai = az. {gamma:+.2f}°)"
+        report_progress(f"vue {vp.id}", base + 0.5 / n_steps)
+        center = first_visible_object_azimuth(after)
+        frames = view_frames(
+            vp,
+            view_margin_deg,
+            DEFAULT_VIEW_CENTER_DEG if center is None else center,
         )
-        files = {
-            "panorama_avant": panorama_image(ref, f"{title} – référence", attrib),
-            "panorama_apres": panorama_image(after, f"{title} – avec objets", attrib),
-            "panorama_diff": diff_image(ref, after, objs, f"{title} – objets surlignés", attrib),
-        }
-        for name, img in files.items():
-            res.files[f"{name}:{vp.id}"] = save_png(img, out / f"{name}{sfx}.png", attrib)
-        for i, s in enumerate(vp.sectors):
-            sel = np.mod(spec.azimuths() - s.az_start, 360.0) <= np.mod(
-                s.az_end - s.az_start, 360.0
-            )
-            hz_max = float(np.max(horizon.elevation_at(spec.azimuths()[sel]), initial=0.0))
-            crop = sector_crop(
-                after,
-                s.az_start - 10.0,
-                s.az_end + 10.0,
-                el_lo=-4.0,
-                el_hi=max(6.0, np.ceil(hz_max + 2.0)),
-                title=f"{title} – secteur {s.az_start:g}°–{s.az_end:g}° (zoom ×3)",
-                attributions=attrib,
-            )
-            key = f"panorama_secteur{i if i else ''}"
-            res.files[f"{key}:{vp.id}"] = save_png(crop, out / f"{key}{sfx}.png", attrib)
+        res.view_frames[vp.id] = frames
+        for fr in frames:
+            vspec = view_spec(fr, view_el_min_deg, view_el_max_deg, view_res_deg)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # déjà signalé par le rendu 360°
+                v_ref = view_renderer.render(rscene, vp, vspec, far_dems=dems)
+            v_after = view_renderer.composite_objects(v_ref, rscene, vp, objs)
+            title = _view_title(vp, fr, relief)
+            imgs = {
+                "avant": human_view_image(v_ref, f"{title} · avant", attrib),
+                "apres": human_view_image(v_after, f"{title} · après (avec objets)", attrib),
+            }
+            if objs:
+                hl, _ = object_highlight(v_ref, v_after, len(objs))
+                imgs["diff"] = human_view_image(
+                    v_after,
+                    f"{title} · objets surlignés",
+                    attrib,
+                    color=hl,
+                    boxes=object_boxes(v_after, objs),
+                )
+            for kind, img in imgs.items():
+                res.files[f"vue_{kind}{fr.suffix}:{vp.id}"] = save_png(
+                    img,
+                    out / f"vue_{vp.id}_{kind}{fr.suffix}.png",
+                    attrib,
+                    {"Relief": relief, "Title": title},
+                )
+        res.timings[f"vues:{vp.id}"] = time.perf_counter() - t0
+
+        t0 = time.perf_counter()
         npz = out / f"panorama_buffers{sfx}.npz"
         np.savez_compressed(
             npz,
@@ -361,7 +437,7 @@ def run_analysis(
             object_ids=np.array([o.id for o in objs], dtype=str),
         )
         res.files[f"buffers:{vp.id}"] = npz
-        res.timings[f"images:{vp.id}"] = time.perf_counter() - t0
+        res.timings[f"buffers:{vp.id}"] = time.perf_counter() - t0
 
     # Carte de chaleur
     template = _resolve_template(heatmap_for, objs)
@@ -373,19 +449,20 @@ def run_analysis(
         hm = ProjectionHeatmapComputer(
             renderer=renderer, evaluator=evaluator, min_separation_m=heatmap_min_separation_m
         ).compute(
-            scene,
+            rscene,
             template,
             vps,
             refs,
             params,
             step_m=heatmap_step_m,
             max_slope_pct=max_slope_pct,
+            exclusion_scene=scene,  # pas d'objet sur un toit ni dans un arbre (vrai MNS)
         )
         # Score de la position initiale : objet seul, rendu exact (comme la validation)
         wsum = sum(v.weight for v in vps)
         init = 0.0
         for v, r in zip(vps, refs, strict=True):
-            b = renderer.composite_objects(r, scene, v, [template], with_color=False)
+            b = renderer.composite_objects(r, rscene, v, [template], with_color=False)
             init += v.weight * evaluator.evaluate(r, b, [template], v, params)[0].score
         res.heatmap_initial_score = init / wsum if wsum > 0 else 0.0
         res.heatmap, res.heatmap_object = hm, template
@@ -401,7 +478,7 @@ def run_analysis(
             obj = template.moved_to(cand.x, cand.y, base_z=scene.ground_z(cand.x, cand.y))
             vis, sr = False, 0.0
             for v, rb in zip(vps, refs, strict=True):
-                buf = renderer.composite_objects(rb, scene, v, [obj], with_color=False)
+                buf = renderer.composite_objects(rb, rscene, v, [obj], with_color=False)
                 m = evaluator.evaluate(rb, buf, [obj], v, params)[0]
                 vis |= m.visible
                 sr = max(sr, m.solid_angle_sr)

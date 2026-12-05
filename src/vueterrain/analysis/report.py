@@ -36,8 +36,25 @@ img{max-width:100%;border:1px solid #ccc;margin:6px 0}
 def _spec_res(res: AnalysisResult) -> str:
     for v in res.per_viewpoint.values():
         sp = v.reference.spec
-        return f"{sp.az_res_deg:g}° (azimut) × {sp.el_res_deg:g}° (élévation)"
+        return (
+            f"{sp.az_res_deg:g}° (azimut) × {sp.el_res_deg:g}° (élévation) pour le panorama "
+            "360° d'analyse"
+        )
     return "0,1°"
+
+
+RELIEF_TEXT = {
+    "sol": (
+        "<b>sol nu</b> (MNT) : rendu, métriques et carte de chaleur ignorent arbres et bâti de "
+        "la zone proche et de l'anneau intermédiaire (MNT) ; seul le relief lointain "
+        "(Copernicus, MNS 25–50 m) reste tel quel. La carte de chaleur exclut néanmoins les "
+        "positions sur du sursol réel (MNS) : pas d'objet sur un toit ni dans un arbre."
+    ),
+    "sursol": (
+        "<b>sursol</b> (MNS) : arbres, haies et bâti masquent la vue et les objets, comme "
+        "mesurés par le LiDAR."
+    ),
+}
 
 
 def _esc(x: object) -> str:
@@ -86,6 +103,7 @@ def render_report(res: AnalysisResult, base: Path, embed_images: bool = True) ->
         f"<p class='small'>Généré le {now}. Coordonnées Lambert-93 (EPSG:2154), altitudes "
         "NGF-IGN69 ; azimut en degrés depuis le nord, sens horaire.</p>"
     )
+    a(f"<p class='note'>Relief : {RELIEF_TEXT.get(res.relief, _esc(res.relief))}</p>")
 
     # Avertissements
     if res.warnings or res.notes:
@@ -156,16 +174,30 @@ def render_report(res: AnalysisResult, base: Path, embed_images: bool = True) ->
         f"paysage = profondeur > {p.landscape_depth_m:g} m ou ciel/relief lointain.</p>"
     )
 
-    # Panoramas
+    # Vues humaines (ADR 0011)
     for vid in res.per_viewpoint:
-        a(f"<h2>Panoramas – point de vue {_esc(vid)}</h2>")
-        for key, cap in (
-            ("panorama_avant", "Référence (sans objet)"),
-            ("panorama_apres", "Avec objets"),
-            ("panorama_diff", "Différence : objets surlignés"),
-            ("panorama_secteur", "Zoom ×3 sur le secteur d'intérêt (relief lointain)"),
-        ):
-            a(_figure(res, f"{key}:{vid}", cap, base, embed_images))
+        a(f"<h2>Vue humaine – point de vue {_esc(vid)}</h2>")
+        a(
+            "<p class='small'>Ce que voit une personne à hauteur d'œil en tournant la tête d'un "
+            "bord à l'autre du secteur : projection cylindrique équidistante (même échelle "
+            "angulaire sur les deux axes, horizon droit), couleurs de l'ortho au sol, brume "
+            "croissante avec la distance.</p>"
+        )
+        for fr in res.view_frames.get(vid, []):
+            if fr.sector is not None:
+                what = f"secteur {fr.sector.az_start:g}°–{fr.sector.az_end:g}°"
+            else:
+                what = f"{fr.az_span_deg:g}° centrés sur {fr.center_deg:.0f}°"
+            for kind, cap in (
+                ("avant", "Avant (sans objet)"),
+                ("apres", "Après (avec objets)"),
+                ("diff", "Objets surlignés"),
+            ):
+                a(
+                    _figure(
+                        res, f"vue_{kind}{fr.suffix}:{vid}", f"{cap} – {what}", base, embed_images
+                    )
+                )
         a("<h3>Horizon lointain</h3>")
         a(
             _figure(
@@ -312,7 +344,13 @@ def render_report(res: AnalysisResult, base: Path, embed_images: bool = True) ->
                 f"<td class='l small'>{_esc(r.sources)}</td></tr>"
             )
         a("</table></li>")
-        if any("MNT" in r.surface and "MNS" not in r.surface for r in res.rings):
+        if res.relief == "sol":
+            a(
+                "<li><b>Relief sol nu</b> (choix de l'utilisateur) : végétation et bâti ignorés "
+                "jusqu'au relief lointain ; l'impact réel peut être plus faible (masques "
+                "réels absents).</li>"
+            )
+        elif any("MNT" in r.surface and "MNS" not in r.surface for r in res.rings):
             a(
                 "<li><b>Végétation absente</b> des anneaux en MNT (sol nu) : forêts et bâti "
                 "n'y masquent pas l'horizon ; l'impact réel peut être plus faible.</li>"

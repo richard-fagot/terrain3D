@@ -741,21 +741,17 @@ def render_results() -> None:
     if res is not None:
         ids = [v.id for v in res.viewpoints]
         vp = st.selectbox("Point de vue", ids, key="result_vp") if len(ids) > 1 else ids[0]
-        c1, c2 = st.columns(2)
-        for col, name, cap in (
-            (c1, "panorama_avant", "Avant (référence)"),
-            (c2, "panorama_apres", "Après (avec objets)"),
-        ):
-            p = res.files.get(f"{name}:{vp}")
+        # Vues humaines par secteur (ADR 0011) ; branchement détaillé : passe UI
+        for fr in getattr(res, "view_frames", {}).get(vp, []):
+            c1, c2 = st.columns(2)
+            for col, kind, cap in ((c1, "avant", "Avant"), (c2, "apres", "Après (avec objets)")):
+                p = res.files.get(f"vue_{kind}{fr.suffix}:{vp}")
+                if p is not None:
+                    col.image(str(p), caption=cap, use_container_width=True)
+            p = res.files.get(f"vue_diff{fr.suffix}:{vp}")
             if p is not None:
-                col.image(str(p), caption=cap, use_container_width=True)
-        for key, p in res.files.items():
-            if key.startswith("panorama_secteur") and key.endswith(f":{vp}"):
-                st.image(str(p), caption="Zoom sur le secteur d'intérêt", use_container_width=True)
-        p = res.files.get(f"panorama_diff:{vp}")
-        if p is not None:
-            with st.expander("Différence surlignée"):
-                st.image(str(p), use_container_width=True)
+                with st.expander("Objets surlignés"):
+                    st.image(str(p), use_container_width=True)
         st.subheader("Métriques")
         st.dataframe(pl.metrics_rows(res), hide_index=True, use_container_width=True)
         for o in res.objects:

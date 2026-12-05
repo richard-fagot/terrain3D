@@ -150,10 +150,9 @@ def test_files_produced(result):
     for name in (
         "horizon_terrasse.csv",
         "horizon_terrasse.png",
-        "panorama_avant.png",
-        "panorama_apres.png",
-        "panorama_diff.png",
-        "panorama_secteur.png",
+        "vue_terrasse_avant.png",
+        "vue_terrasse_apres.png",
+        "vue_terrasse_diff.png",
         "panorama_buffers.npz",
         "heatmap_abri.tif",
         "heatmap_abri.png",
@@ -162,11 +161,17 @@ def test_files_produced(result):
     ):
         assert (out / name).is_file(), name
     assert all(p.is_file() for p in result.files.values())
+    for old in ("panorama_avant.png", "panorama_apres.png", "panorama_secteur.png"):
+        assert not (out / old).exists(), old  # 360° et zoom secteur supprimés (ADR 0011)
+    assert result.files["vue_avant:terrasse"] == out / "vue_terrasse_avant.png"
+    assert {"vue_apres:terrasse", "vue_diff:terrasse"} <= set(result.files)
     z = np.load(out / "panorama_buffers.npz")
     assert z["depth_avant"].shape == (SPEC.height, SPEC.width)
     assert (z["ids_apres"] == 100).any() and not (z["ids_avant"] == 100).any()
-    with Image.open(out / "panorama_avant.png") as im:
-        assert im.width > SPEC.width and "Etalab" in im.info["Copyright"]
+    with Image.open(out / "vue_terrasse_avant.png") as im:
+        # secteur 150-240 + 2 × 5° de marge, 0,045°/px ; relief consigné dans les métadonnées
+        assert im.width == round(100 / 0.045) and "Etalab" in im.info["Copyright"]
+        assert im.height > round(45 / 0.045) and im.info["Relief"] == "sol"
     csv = (out / "horizon_terrasse.csv").read_text(encoding="utf-8")
     assert "Copernicus" in csv and "Etalab" in csv
 
@@ -267,7 +272,7 @@ def test_report_html_valid_and_complete(result):
     chk = _Checker()
     chk.feed(text)
     assert not chk.errors and not chk.stack
-    assert chk.imgs >= 7
+    assert chk.imgs >= 6
     assert "data:image/jpeg;base64," in text  # autonome
     for att in ALL_ATTRIBUTIONS:
         assert att in text
@@ -278,7 +283,8 @@ def test_report_html_valid_and_complete(result):
 
 def test_report_relative_links(result):
     html = render_report(result, result.out_dir, embed_images=False)
-    assert "src='panorama_avant.png'" in html and "base64" not in html
+    assert "src='vue_terrasse_avant.png'" in html and "base64" not in html
+    assert "panorama_avant" not in html and "Vue humaine" in html
 
 
 def test_csv_and_report_document_grid_north(result):
@@ -372,3 +378,43 @@ def test_panoramax_far_photo_not_conclusive(scene, photo, tmp_path):
     far = replace(photo, distance_m=5251.6)
     chk = panoramax_control(far, [scene.far_dem], tmp_path / "c.jpg")
     assert not chk.conclusive and "non concluant" in chk.verdict and "5.25 km" in chk.verdict
+
+
+def test_relief_sol_by_default_keeps_surface_exclusion(result):
+    """Relief « sol » par défaut ; la heatmap exclut quand même la haie (vrai MNS)."""
+    assert result.relief == "sol"
+    assert result.heatmap is not None and result.heatmap.excluded_reasons.get("sursol", 0) > 0
+    ids = result.per_viewpoint["terrasse"].reference.ids
+    assert not (ids == 2).any()  # aucun pixel ABOVE_GROUND en mode sol
+    text = Path(result.report).read_text(encoding="utf-8")
+    assert "sol nu" in text
+
+
+def test_relief_sursol_and_view_parameters(scene, tmp_path):
+    vp = Viewpoint("pv", X0 + 50, Y0 + 50, 1.10)  # sans secteur : 90° plein sud
+    res = run_analysis(
+        scene,
+        [vp],
+        [],
+        tmp_path,
+        spec=SPEC,
+        relief="sursol",
+        view_el_min_deg=-10.0,
+        view_el_max_deg=15.0,
+        write_report=False,
+    )
+    assert res.relief == "sursol"
+    assert (res.per_viewpoint["pv"].reference.ids == 2).any()  # la haie est rendue
+    (f,) = res.view_frames["pv"]
+    assert f.center_deg == pytest.approx(180.0) and f.az_span_deg == pytest.approx(90.0)
+    with Image.open(res.files["vue_avant:pv"]) as im:
+        assert im.width == 2000 and im.height > round(25 / 0.045)
+    assert "vue_diff:pv" not in res.files  # pas d'objet : pas d'image de différence
+
+
+@pytest.mark.parametrize(
+    "kw", [{"view_el_min_deg": 5.0}, {"view_el_max_deg": 70.0}, {"relief": "mns"}]
+)
+def test_run_analysis_rejects_bad_view_params(scene, tmp_path, kw):
+    with pytest.raises(ValueError):
+        run_analysis(scene, [Viewpoint("pv", X0 + 50, Y0 + 50)], [], tmp_path, **kw)
