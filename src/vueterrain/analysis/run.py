@@ -247,7 +247,9 @@ def _view_title(vp: Viewpoint, fr: ViewFrame, relief: str) -> str:
     rel = "sol nu" if relief == "sol" else "sursol"
     name = vp.label or vp.id
     # le libellé du point de vue porte souvent déjà la hauteur d'œil : pas de doublon
-    eye_part = "" if "œil" in name.lower() else f" · œil à {eye} m"
+    # (« œil », « oeil », « Œil », « OEIL »… : insensible à la casse et à la ligature)
+    has_eye = "oeil" in name.casefold().replace("œ", "oe")
+    eye_part = "" if has_eye else f" · œil à {eye} m"
     return f"{name}{eye_part} · {sect} (az. Lambert-93) · relief {rel}"
 
 

@@ -44,6 +44,7 @@ from vueterrain.viewshed.metrics import (
     PanoramaImpactEvaluator,
     ReferenceStats,
 )
+from vueterrain.viewshed.raycast import is_full_turn
 from vueterrain.viewshed.render import RayMarchRenderer, place_viewpoint
 
 F64 = NDArray[np.float64]
@@ -122,7 +123,7 @@ class ProjectionHeatmapComputer:
         if len(viewpoints) != len(references) or not viewpoints:
             raise ValueError("Il faut autant de panoramas de référence que de points de vue (>0)")
         for ref in references:
-            if ref.spec.width * ref.spec.az_res_deg < 360.0 - 1e-9:
+            if not is_full_turn(ref.spec):
                 raise ValueError("La carte de chaleur exige des panoramas de référence sur 360°")
         vps = [place_viewpoint(scene, v) for v in viewpoints]
         bb = scene.dtm.bbox

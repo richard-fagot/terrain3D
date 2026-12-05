@@ -146,8 +146,11 @@ def human_view_image(
     for name, (c0, r0, c1, r1) in boxes:
         box = (c0 - 6, r0 - 6, c1 + 6, r1 + 6)
         d.rectangle(box, outline=(255, 0, 0), width=2)
+        # libellé borné dans l'image (cadre touchant le bord gauche ou droit)
+        tw = d.textlength(name, font=f_lab) + 4  # + contour (stroke_width=2 de chaque côté)
+        xt = max(min(box[0], w - tw - 2), 2)
         d.text(
-            (box[0], max(box[1] - sz(17), 2)),
+            (xt, max(box[1] - sz(17), 2)),
             name,
             fill=(255, 255, 255),
             font=f_lab,

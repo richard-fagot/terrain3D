@@ -269,3 +269,21 @@ def test_benchmark_400x400(renderer):
     elapsed = time.perf_counter() - t
     assert out.ids.shape == (500, 3600)
     assert elapsed < 4.0, f"rendu de référence trop lent : {elapsed:.2f} s"
+
+
+def test_full_turn_with_non_dividing_step(flat_scene, renderer):
+    """Pas 0,13° : 2769 colonnes = 359,97° mais c'est un tour complet (az_span_deg = 360)."""
+    from vueterrain.viewshed import is_full_turn
+
+    spec = PanoramaSpec(0.13, 0.13, -20.0, 30.0)
+    assert spec.width * spec.az_res_deg < 360.0
+    assert is_full_turn(spec)
+    assert not is_full_turn(PanoramaSpec(az_span_deg=359.9))
+    obj = box(0.0, 11.0)  # à cheval sur le nord
+    ref = renderer.render(flat_scene, vp0(), spec)
+    out = renderer.render(flat_scene, vp0(), spec, objects=[obj])
+    mask = out.object_mask(0)
+    assert mask[:, 0].any() and mask[:, -1].any()
+    m = PanoramaImpactEvaluator().evaluate(ref, out, [obj], vp0(), ImpactParams())[0]
+    half = math.degrees(math.atan(1.5 / 10.0))
+    assert m.az_extent_deg == pytest.approx(2 * half, abs=0.5)

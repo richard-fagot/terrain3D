@@ -206,3 +206,19 @@ def test_best_in_sector_added_when_top_is_outside():
     for i, a in enumerate(res.best[:5]):
         for b in res.best[i + 1 : 5]:
             assert math.hypot(a.x - b.x, a.y - b.y) >= 10.0
+
+
+def test_full_turn_reference_with_non_dividing_step():
+    """Référence 360° au pas 0,13° (2769 col. = 359,97°) acceptée ; cadrage partiel refusé."""
+    bb = Bbox(-20, -20, 20, 20)
+    scene = synthetic.make_scene(synthetic.flat(bb, 1.0), synthetic.flat(bb, 1.0))
+    vp = Viewpoint("P", -15.0, -15.0, ground_z=0.0)
+    renderer = RayMarchRenderer()
+    hm = ProjectionHeatmapComputer(renderer=renderer, n_validate=0)
+    spec = PanoramaSpec(0.13, 0.13, -20.0, 30.0)
+    ref = renderer.render(scene, vp, spec, with_color=False)
+    res = hm.compute(scene, SHELTER, [vp], [ref], ImpactParams(), step_m=5.0)
+    assert np.isfinite(res.raster.data).any()
+    part = renderer.render(scene, vp, PanoramaSpec(az_span_deg=359.0), with_color=False)
+    with pytest.raises(ValueError, match="360"):
+        hm.compute(scene, SHELTER, [vp], [part], ImpactParams(), step_m=5.0)

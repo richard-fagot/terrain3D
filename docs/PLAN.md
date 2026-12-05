@@ -95,3 +95,7 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
   remplaçant le 360° statique et le zoom secteur ; relief « sol nu » par défaut, sursol conservé
   pour l'exclusion heatmap (ADR 0011). Réglages UI « Vue et relief » et options CLI.
 - Ortho 2 m de l'anneau intermédiaire (ADR 0012) plaquée dans les vues ; objets ombrés.
+- Contre-revue (mineurs) : tour complet détecté par `az_span_deg` (`is_full_turn`, pas non
+  diviseur de 360°) ; provenance de `metadata.json` mise à jour par `analyze` (scène réacquise,
+  celle de la génération dans `provenance_generation`) ; libellés d'objets bornés dans l'image ;
+  doublon « œil/oeil » du titre ; ADR 0011 : remplissage du sol nu et grain `ground_detail`.

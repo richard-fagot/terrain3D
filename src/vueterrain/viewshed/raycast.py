@@ -146,6 +146,15 @@ def _point_polygon_distance(poly: F64) -> float:
     return float(np.sqrt((proj**2).sum(1)).min())
 
 
+def is_full_turn(spec: PanoramaSpec) -> bool:
+    """Panorama sur un tour complet (`az_span_deg >= 360`).
+
+    Ne pas tester `width * az_res_deg` : avec un pas qui ne divise pas 360° (ex. 0,13° ->
+    2769 colonnes = 359,97°), un vrai tour complet passerait pour un cadrage partiel.
+    """
+    return spec.az_span_deg >= 360.0 - 1e-9
+
+
 def arc_columns(a0: float, a1: float, spec: PanoramaSpec) -> NDArray[np.int64]:
     """Colonnes (conservatif, ±1) de `spec` couvrant l'arc horaire d'azimuts [a0, a1].
 
@@ -158,7 +167,7 @@ def arc_columns(a0: float, a1: float, spec: PanoramaSpec) -> NDArray[np.int64]:
     c0 = float(np.mod(a0 - spec.az_start_deg, 360.0)) / res - 0.5
     c1 = c0 + (a1 - a0) / res
     u = np.arange(math.floor(c0) - 1, math.ceil(c1) + 2, dtype=np.int64)
-    if spec.width * res >= 360.0 - 1e-9:  # tour complet : repliement sur la largeur
+    if is_full_turn(spec):  # tour complet : repliement sur la largeur
         cu = np.mod(u, spec.width)
     else:  # cadrage partiel : colonne = décalage angulaire modulo 360°, hors cadre écarté
         cu = np.floor(np.mod((u + 0.5) * res, 360.0) / res).astype(np.int64)

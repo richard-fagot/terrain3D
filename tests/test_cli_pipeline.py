@@ -461,3 +461,46 @@ def test_analyze_updates_metadata_relief(tmp_path: Path) -> None:
         relief="sol",
     )
     assert json.loads((tmp_path / "metadata.json").read_text())["relief"] == "sol"
+
+
+def test_analyze_updates_metadata_provenance(tmp_path: Path) -> None:
+    """`analyze --relief X` réacquérant la scène : metadata.json porte la provenance de la
+    scène effectivement analysée (celle de la génération conservée à part)."""
+    from vueterrain.domain import Provenance
+
+    gen_prov = Provenance("Gen", "COUCHE.GEN", "https://data.geopf.fr/wms-r", 0.5, "LO", "© IGN")
+    ana_prov = Provenance("Ana", "COUCHE.ANA", "https://data.geopf.fr/wms-r", 1.0, "LO", "© IGN")
+
+    def with_prov(p: Provenance) -> TerrainScene:
+        sc = make_scene(100.0)
+        return replace(
+            sc,
+            dtm=replace(sc.dtm, provenance=(p,)),
+            dsm=replace(sc.dsm, provenance=(p,)),
+            ortho=None,
+        )
+
+    def fake_export(scene, out, vps, objs, progress=None, **kw):  # type: ignore[no-untyped-def]
+        meta = tmp_path / "metadata.json"
+        prov = [{"source": "Gen", "layer": "COUCHE.GEN"}]
+        meta.write_text(json.dumps({"viewpoints": [], "provenance": prov}))
+        return {"metadata.json": meta}
+
+    s = Session(bbox=BBOX, viewpoints=[pl.make_viewpoint("pv1", 550050.0, 6237750.0, 1.1)])
+    opt = pl.PipelineOptions(use_scene_cache=False)
+    gen = lambda *a, **k: AcquisitionResult(with_prov(gen_prov), [], {}, set())  # noqa: E731
+    pl.generate_terrain(s, tmp_path, acquire_fn=gen, export_fn=fake_export, options=opt)
+    ana = lambda *a, **k: AcquisitionResult(with_prov(ana_prov), [], {}, set())  # noqa: E731
+    pl.analyze(
+        s,
+        None,
+        tmp_path,
+        options=opt,
+        acquire_fn=ana,
+        analysis_fn=lambda *a, **k: "ok",
+        relief="sursol",
+    )
+    meta = json.loads((tmp_path / "metadata.json").read_text())
+    assert {p["layer"] for p in meta["provenance"]} == {"COUCHE.ANA"}
+    assert {p["layer"] for p in meta["provenance_generation"]} == {"COUCHE.GEN"}
+    assert "© IGN – Licence Ouverte Etalab 2.0" in meta["attributions"]

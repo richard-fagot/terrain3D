@@ -34,6 +34,7 @@ from vueterrain.domain import (
     SurfaceClass,
     Viewpoint,
 )
+from vueterrain.viewshed.raycast import is_full_turn
 
 F64 = NDArray[np.float64]
 DEFAULT_HORIZON_SATURATION_DEG = ImpactParams().horizon_saturation_deg  # compat
@@ -153,7 +154,7 @@ class PanoramaImpactEvaluator:
         hcols = cand[covered]
         hor_w_cols = float(stats.col_weight[hcols].sum())
         hor_w_deg = hor_w_cols * spec.az_res_deg
-        if spec.width * spec.az_res_deg >= 360.0 - 1e-9:
+        if is_full_turn(spec):
             az_ext = circular_extent_cols(cols, spec.width) * spec.az_res_deg
         else:  # cadrage partiel : pas de repliement entre les bords
             az_ext = (int(np.max(cols)) - int(np.min(cols)) + 1) * spec.az_res_deg

@@ -58,6 +58,7 @@ from vueterrain.domain import (
 )
 from vueterrain.domain.protocols import ProgressCallback
 from vueterrain.export import export_all
+from vueterrain.export.metadata import attributions, collect_provenance
 from vueterrain.viewshed.view import (
     DEFAULT_RELIEF,
     DEFAULT_VIEW_EL_MAX_DEG,
@@ -149,12 +150,20 @@ def canopy_warnings(files: Mapping[str, Path], viewpoints: Sequence[Viewpoint]) 
     return out
 
 
-def annotate_metadata(files: Mapping[str, Path], relief: str, generation: bool = False) -> None:
+def annotate_metadata(
+    files: Mapping[str, Path],
+    relief: str,
+    generation: bool = False,
+    scene: TerrainScene | None = None,
+) -> None:
     """Consigne le mode de relief dans `metadata.json` (s'il existe).
 
     `relief` = relief de la dernière analyse (ou de la génération tant qu'aucune analyse n'a
     eu lieu) ; `generation` vrai : consigne aussi `relief_generation` (options au moment de
     l'export, l'analyse pouvant ensuite être relancée avec un autre relief).
+    `scene` (analyse) : scène effectivement analysée (ex. réacquise par `analyze --relief`) ;
+    `provenance`, `attributions` et `licenses` sont alors mis à jour, la provenance de la
+    génération étant conservée dans `provenance_generation` si elle diffère.
     """
     p = files.get("metadata.json")
     if p is None or not Path(p).is_file():
@@ -174,7 +183,24 @@ def annotate_metadata(files: Mapping[str, Path], relief: str, generation: bool =
         if relief == "sol"
         else "analyse sur le MNS (arbres et bâti inclus)"
     )
+    if scene is not None:
+        _update_provenance(meta, scene)
     Path(p).write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _update_provenance(meta: dict[str, Any], scene: TerrainScene) -> None:
+    """Provenance / attributions / licences de `meta` = celles de `scene` (analyse)."""
+    prov = collect_provenance(scene)
+    new = json.loads(json.dumps([asdict(p) for p in prov], ensure_ascii=False))
+    old = meta.get("provenance")
+    if old == new:
+        return
+    if "provenance_generation" not in meta and old is not None:
+        meta["provenance_generation"] = old
+    meta["provenance"] = new
+    meta["attributions"] = attributions(prov)
+    meta["licenses"] = sorted({p.license for p in prov if p.license})
+    meta["provenance_note"] = "provenance de la scène de la dernière analyse"
 
 
 class SurfaceLimitError(ValueError):
@@ -779,7 +805,9 @@ def analyze(
         **akw,
     )
     annotate_metadata(
-        {"metadata.json": out / "metadata.json"}, validate_relief(akw.get("relief", opt.relief))
+        {"metadata.json": out / "metadata.json"},
+        validate_relief(akw.get("relief", opt.relief)),
+        scene=scene,
     )
     save_session(session, out / SESSION_NAME)
     return res

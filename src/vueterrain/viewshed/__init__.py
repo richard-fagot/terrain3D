@@ -17,6 +17,7 @@ from vueterrain.viewshed.north import (
     meridian_convergence_deg,
     true_to_grid_azimuth,
 )
+from vueterrain.viewshed.raycast import is_full_turn
 from vueterrain.viewshed.render import (
     NATURAL_STYLE,
     PANORAMA_STYLE,
@@ -72,6 +73,7 @@ __all__ = [
     "impact_score",
     "impact_score_array",
     "in_sector_xy",
+    "is_full_turn",
     "meridian_convergence_deg",
     "place_object",
     "place_viewpoint",

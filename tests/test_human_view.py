@@ -357,6 +357,9 @@ def test_view_title_no_duplicate_eye_height() -> None:
     assert t.count("œil") == 1 and "1,10 m" in t
     t = _view_title(vp0(label="terrasse"), fr, "sol")
     assert "œil à 1,10 m" in t and "340°–30°" in t
+    for label in ("terrasse (oeil 1,10 m)", "Œil 1,10 m", "OEIL 1,1 m", "ŒIL 1,1 m"):
+        t = _view_title(vp0(label=label), fr, "sol")
+        assert "œil à" not in t, label
 
 
 def test_human_view_band_scales_with_width(hill_scene) -> None:
@@ -443,3 +446,28 @@ def test_natural_style_near_ground_detail_texture() -> None:
     plain = RayMarchRenderer().render(sc, vp0(), spec)
     assert plain.color is not None
     assert plain.color.astype(float).mean(axis=-1)[el < -12].std() < 1.0
+
+
+def test_object_label_kept_inside_image_at_edges() -> None:
+    """Libellé d'un cadre touchant le bord gauche ou droit : entièrement dans l'image."""
+    from vueterrain.analysis.images import human_view_image
+    from vueterrain.domain import PanoramaBuffers, PanoramaSpec
+
+    spec = PanoramaSpec(0.1, 0.1, -10.0, 10.0, az_start_deg=100.0, az_span_deg=60.0)
+    h, w = spec.height, spec.width
+    buf = PanoramaBuffers(
+        spec,
+        np.full((h, w), np.inf, np.float32),
+        np.zeros((h, w), np.int32),
+        np.full((h, w, 3), 30, np.uint8),
+    )
+
+    def label_ink(c0: int, c1: int) -> int:
+        img = np.asarray(human_view_image(buf, boxes=[("Abri de jardin", (c0, 60, c1, 150))]))
+        top = img[:50]  # au-dessus du cadre : uniquement le libellé
+        return int((top.min(-1) > 200).sum())  # pixels blancs du texte
+
+    ref = label_ink(250, 300)
+    assert ref > 0
+    assert label_ink(0, 30) == ref
+    assert label_ink(w - 30, w - 1) == ref

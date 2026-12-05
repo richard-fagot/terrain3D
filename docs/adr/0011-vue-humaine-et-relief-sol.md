@@ -31,8 +31,12 @@ hérissait le paysage de bosquets.
   de gros pixels au premier plan), ombrage doux (0,8 + 0,35·ombrage), ciel en dégradé
   exponentiel, perspective atmosphérique bleutée (distance caractéristique 22 km, plafond 78 % :
   les Pyrénées à 60–100 km restent lisibles), teinte hypsométrique désaturée au loin, **pas de
-  liseré de crête** (la brume suffit à séparer les plans). Le panorama 360° d'analyse garde son
-  style (`PANORAMA_STYLE`) mais n'est plus colorisé ni exporté en PNG.
+  liseré de crête** (la brume suffit à séparer les plans), **grain de sol au premier plan**
+  (`ground_detail` = 0,14 : luminance × (1 + 0,14·f·bruit), bruit de valeur ancré au monde,
+  octaves de 5 cm à 1 m ; f = 1 jusqu'à 6 m puis décroît linéairement jusqu'à 0 à 40 m ; une
+  ortho 20 cm vue à 2 m n'est sinon qu'un aplat flou ; nul dans `PANORAMA_STYLE`). Le
+  panorama 360° d'analyse garde son style (`PANORAMA_STYLE`) mais n'est plus colorisé ni
+  exporté en PNG.
 - **Sorties** : `vue_<pv>_avant.png`, `vue_<pv>_apres.png`, `vue_<pv>_diff.png` (si objets),
   suffixe `_s2`, `_s3`… pour les secteurs suivants ; clés `vue_avant[_s2]:<pv>` etc. de
   `AnalysisResult.files` ; cadrages dans `AnalysisResult.view_frames`. Bandeau discret en bas
@@ -42,8 +46,17 @@ hérissait le paysage de bosquets.
 
 **Relief** (`relief` ∈ {`"sol"`, `"sursol"`}, défaut **`"sol"`**) :
 - `"sol"` : rendu, métriques et heatmap sur une scène dérivée où MNS := MNT
-  (`bare_earth_scene`) ; l'ortho y est « dé-toitée » (pixels sur sursol, masque élargi de 0,6 m,
-  remplacés par le sol le plus proche lissé) pour ne pas plaquer un toit sur le sol. Le pipeline
+  (`bare_earth_scene`) ; l'ortho y est « dé-toitée » (`ground_ortho`) pour ne pas plaquer un
+  toit ou un houppier sur le sol : les pixels sur sursol (MNH > seuil, masque élargi de 0,6 m)
+  prennent la couleur d'un **champ de médianes multi-échelle calculé sur les seuls pixels de
+  sol** (médianes par blocs de 4, 8, 16, 32 et 64 m puis médiane 3×3 ; un niveau n'est retenu
+  que si au moins 5 blocs voisins sur 9 sont du sol, sinon le niveau plus grossier prend le
+  relais, au sommet la médiane globale ; interpolation bilinéaire). Dans un **liseré de 1,5 m**
+  autour du sursol, les pixels dont la couleur s'écarte du sol local de plus de 45 (distance
+  RGB) — débords de toit, murs, ombres portées — sont remplacés de même (plus un pixel de
+  frange). Le remplissage est modulé par une **texture de luminance** reproductible (écart-type
+  5 %, grain ~0,3 m + ondulations ~1,5 m). Plus neutre qu'un plus proche voisin, qui étirait en
+  taches les liserés clairs bordant les toits. Le pipeline
   acquiert l'anneau intermédiaire en **MNT** (`mid_surface="dtm"` : RGE ALTI/LiDAR MNT 5 m
   interpolé par le service, pas de maximum de blocs, qui n'a de sens que pour la canopée). Le
   relief lointain (Copernicus/RGE ALTI 50 m) est inchangé.
