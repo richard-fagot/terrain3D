@@ -35,6 +35,27 @@ routes ni villages.
 Surcoût : 3–6 s à froid, 4 requêtes WMS supplémentaires vers `data.geopf.fr`. Le `.npz` de scène
 grossit d'environ 12 Mo (non compressé).
 
+## Rendu (complément, module viewshed)
+- `_terrain_color` échantillonne `mid_ortho` (bilinéaire si `ortho_bilinear`) pour tout impact
+  sur une couche lointaine situé dans son emprise : la couleur et l'éclairage d'ortho
+  (`ortho_light`) remplacent la teinte paysagère/hypsométrique, avec un fondu linéaire sur
+  `mid_ortho_fade_m` = 300 m au bord de l'emprise. Hors emprise ou NaN (ortho flottante) :
+  teinte antérieure, au pixel près (test). La perspective atmosphérique s'applique ensuite.
+- Raccord zone / anneau : dans la zone, à moins de `mid_ortho_blend_m` = 15 m du bord de l'ortho
+  de la zone (au plus 1/4 du petit côté), l'ortho de la zone glisse linéairement vers celle de
+  l'anneau (pas de saut à 0,2 m -> 2 m, ni entre ortho « dé-toitée » et ortho brute).
+- En relief « sol », l'ortho de l'anneau garde toits et arbres (2 m, effet négligeable au-delà
+  de 50 m) ; aucun traitement supplémentaire.
+- **Objets** (`composite_objects`, couleur seulement ; `depth`/`ids` inchangés, testé) : soleil
+  du style (`NATURAL_STYLE` : 200°/45°, comme `import_blender.py`, terrain et objets ; le
+  panorama d'analyse garde 315°/45°). Facteur = ambiante 0,62 + ciel 0,2·(½ + ½·n·soleil
+  horizontal) + zénith 0,1·nz⁺ + diffus 0,5·(n·soleil)⁺, occlusion douce au pied (−12 %),
+  brume selon la distance ; contour d'un pixel assombri (×0,72) sur la silhouette et les arêtes
+  (normales à plus de ~37°). En contre-jour (secteur sud), la face vue reste lisible (≈ 0,63 ×
+  la couleur de l'objet).
+- Coût mesuré (session utilisateur, `vueterrain run --heatmap`, scène en cache) : 19,6 s avant,
+  19,3 s après (bruit) ; vue 2000 × 1000 : 2,7 s -> 2,5–2,9 s.
+
 ## Conséquences
-Le rendu doit échantillonner `mid_ortho` dans l'anneau (travail du module viewshed, hors de cet
-ADR) ; sans elle, comportement antérieur.
+Plaine texturée (champs, bois, routes) jusqu'à ~2 km dans les vues humaines ; au-delà, relief
+hypsométrique brumeux inchangé. Sans `mid_ortho`, comportement antérieur.

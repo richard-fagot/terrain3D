@@ -89,3 +89,9 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
   sursol sur toute l'emprise (pas 9 points) ; garde-fou de benchmark plus serré + terrain précisé
   dans l'ADR 0003 ; avertir si point de vue hors grille ; attributions dans CSV/PNG d'horizon ;
   trancher `ImpactParams.sector_falloff_deg` (défaut UI des secteurs).
+
+## Évolution post-livraison (retour utilisateur)
+- Vue « humaine » du secteur (projection cylindrique, champ vertical paramétrable −20°/+25°)
+  remplaçant le 360° statique et le zoom secteur ; relief « sol nu » par défaut, sursol conservé
+  pour l'exclusion heatmap (ADR 0011). Réglages UI « Vue et relief » et options CLI.
+- Ortho 2 m de l'anneau intermédiaire (ADR 0012) plaquée dans les vues ; objets ombrés.

@@ -68,3 +68,5 @@ hérissait le paysage de bosquets.
 - Les exports 3D (GLB/OBJ, `mns.tif`) ne changent pas avec le mode de relief.
 - Le premier plan reste limité par l'ortho 20 cm (flou à moins de 2 m) et l'anneau 5 m n'a pas
   d'ortho (teinte paysagère puis hypsométrique) : pas de texture de champs au-delà de la zone.
+  **Levé par l'ADR 0012** (ortho 2 m de l'anneau, raccord progressif) ; les objets sont depuis
+  ombrés par face (soleil 200°/45°, ambiante, contour fin), voir ADR 0012 § Rendu.

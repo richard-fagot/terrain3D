@@ -51,7 +51,7 @@ from vueterrain.horizon import (
     ray_distances,
     reach_distance,
 )
-from vueterrain.viewshed.raycast import intersect_object, object_window
+from vueterrain.viewshed.raycast import PixelWindow, intersect_object, object_window
 
 F64 = NDArray[np.float64]
 
@@ -73,7 +73,8 @@ class RenderStyle:
 
     `PANORAMA_STYLE` (défaut) : panorama d'analyse lisible (liserés de crête marqués).
     `NATURAL_STYLE` : vue humaine (ADR 0011) : ciel en dégradé exponentiel, perspective
-    atmosphérique bleutée, ombrage doux, ortho interpolée, liserés discrets.
+    atmosphérique bleutée, ombrage doux, ortho interpolée, liserés discrets, ortho de l'anneau
+    intermédiaire (ADR 0012), soleil 200°/45° et objets ombrés par face avec contour fin.
     """
 
     sky_horizon: tuple[float, float, float] = (205.0, 225.0, 245.0)
@@ -91,6 +92,19 @@ class RenderStyle:
     natural_tint: bool = False  # hors ortho : teinte paysagère plutôt que la moyenne de l'ortho
     near_blend_m: tuple[float, float] = (1000.0, 4000.0)  # raccord ortho -> hypsométrie
     far_saturation: float = 1.0  # saturation de la teinte hypsométrique (1 = inchangée)
+    # Soleil (None : lumière du constructeur, défaut 315°/45° cartographique)
+    sun_az_deg: float | None = None
+    sun_alt_deg: float = 45.0
+    # Ortho de l'anneau intermédiaire (ADR 0012) : fondu sur `mid_ortho_fade_m` au bord de son
+    # emprise, et raccord progressif depuis l'ortho de la zone sur `mid_ortho_blend_m`
+    # (au plus 1/4 du petit côté de la zone) à l'intérieur de la zone
+    mid_ortho_fade_m: float = 300.0
+    mid_ortho_blend_m: float = 15.0
+    # Objets : couleur × (ambiante + ciel·(½ + ½ n·soleil_h) + zénith·nz⁺ + diffus·(n·soleil)⁺),
+    # × (1 − ao·(1 − hauteur relative)) ; contour (silhouette, arêtes) × `object_outline`
+    object_light: tuple[float, float, float, float] = (0.55, 0.0, 0.0, 0.45)
+    object_ao: float = 0.0
+    object_outline: float = 1.0  # 1 = pas de contour
 
 
 PANORAMA_STYLE = RenderStyle()
@@ -109,6 +123,11 @@ NATURAL_STYLE = RenderStyle(
     natural_tint=True,
     near_blend_m=(300.0, 3000.0),
     far_saturation=0.75,
+    sun_az_deg=200.0,  # comme import_blender.py (SUN_AZ, SUN_ELEV)
+    sun_alt_deg=45.0,
+    object_light=(0.62, 0.2, 0.1, 0.5),
+    object_ao=0.12,
+    object_outline=0.72,
 )
 
 
@@ -167,12 +186,15 @@ class RayMarchRenderer:
         refraction_k: float = REFRACTION_K,
         earth_radius_m: float = EARTH_RADIUS_M,
         above_ground_threshold_m: float = ABOVE_GROUND_THRESHOLD_M,
-        light_az_deg: float = 315.0,
-        light_alt_deg: float = 45.0,
+        light_az_deg: float | None = None,
+        light_alt_deg: float | None = None,
         style: RenderStyle = PANORAMA_STYLE,
     ) -> None:
         """Paramètres du lancer de rayons (pas, lot mémoire, horizon, courbure, lumière) ;
-        `style` : colorisation (`PANORAMA_STYLE` par défaut, `NATURAL_STYLE` pour la vue)."""
+        `style` : colorisation (`PANORAMA_STYLE` par défaut, `NATURAL_STYLE` pour la vue).
+
+        Lumière : `light_az_deg`/`light_alt_deg` si donnés, sinon le soleil du style
+        (`sun_az_deg`, `sun_alt_deg`), sinon 315°/45°."""
         self.min_step_frac = min_step_frac
         self.max_step_frac = max_step_frac
         self.chunk_elems = chunk_elems
@@ -181,6 +203,10 @@ class RayMarchRenderer:
         self.refraction_k = refraction_k
         self.earth_radius_m = earth_radius_m
         self.above_ground_threshold_m = above_ground_threshold_m
+        if light_az_deg is None:
+            light_az_deg = 315.0 if style.sun_az_deg is None else style.sun_az_deg
+        if light_alt_deg is None:
+            light_alt_deg = 45.0 if style.sun_az_deg is None else style.sun_alt_deg
         self.light = light_vector(light_az_deg, light_alt_deg)
         self.style = style
 
@@ -457,6 +483,7 @@ class RayMarchRenderer:
             color = color.copy()
         if not with_color:
             color = None
+        drawn: list[tuple[int, PixelWindow, F64]] = []  # (id, fenêtre, normales) pour le contour
         for i, obj0 in enumerate(objects):
             obj = place_object(scene, obj0)
             win = object_window(obj, eye, spec)
@@ -474,12 +501,71 @@ class RayMarchRenderer:
             i_sub[vis] = SurfaceClass.OBJECT_BASE + i
             ids[sub] = i_sub
             if color is not None:
-                lam = np.clip(nx * self.light[0] + ny * self.light[1] + nz * self.light[2], 0, 1)
-                rgb = hex_to_rgb(obj.color)[None, None, :] * (0.55 + 0.45 * lam)[..., None]
+                rgb = self._object_rgb(obj, vp, spec, win, t, nx, ny, nz)
                 c_sub = color[sub]
                 c_sub[vis] = np.clip(rgb[vis], 0, 255).astype(np.uint8)
                 color[sub] = c_sub
+                drawn.append((SurfaceClass.OBJECT_BASE + i, win, np.stack([nx, ny, nz], -1)))
+        if color is not None and self.style.object_outline < 1.0:
+            for oid, win, nrm in drawn:
+                self._outline(color, ids, oid, win, nrm)
         return PanoramaBuffers(spec, depth, ids, color, viewpoint_id=reference.viewpoint_id)
+
+    def _object_rgb(
+        self,
+        obj: SceneObject,
+        vp: Viewpoint,
+        spec: PanoramaSpec,
+        win: PixelWindow,
+        t: F64,
+        nx: F64,
+        ny: F64,
+        nz: F64,
+    ) -> F64:
+        """Couleur ombrée (rows, cols, 3) d'un objet dans sa fenêtre (cf. `RenderStyle`) :
+        ambiante + ciel (plus clair côté soleil) + zénith + diffus lambertien, occlusion
+        ambiante douce au pied, perspective atmosphérique selon la distance `t`."""
+        st = self.style
+        amb, sky, up, dif = st.object_light
+        sun = self.light
+        lam = np.clip(nx * sun[0] + ny * sun[1] + nz * sun[2], 0.0, 1.0)
+        sh = math.hypot(float(sun[0]), float(sun[1]))
+        side = (nx * sun[0] + ny * sun[1]) / sh if sh > 0 else np.zeros_like(nx)
+        shade = amb + sky * (0.5 + 0.5 * side) + up * np.clip(nz, 0.0, 1.0) + dif * lam
+        tf = np.where(np.isfinite(t), t, 0.0)
+        if st.object_ao > 0 and obj.height > 0 and obj.base_z is not None:
+            dz = np.sin(np.radians(spec.elevations()[win.rows]))[:, None]
+            rel = np.clip((vp.eye_z + tf * dz - obj.base_z) / obj.height, 0.0, 1.0)
+            shade = shade * (1.0 - st.object_ao * (1.0 - rel))
+        rgb = hex_to_rgb(obj.color)[None, None, :] * shade[..., None]
+        haze = (st.haze_max * (1.0 - np.exp(-tf / st.haze_distance_m)))[..., None]
+        return np.asarray(rgb * (1 - haze) + np.array(st.haze_color) * haze, dtype=np.float64)
+
+    def _outline(
+        self,
+        color: NDArray[np.uint8],
+        ids: NDArray[np.int32],
+        oid: int,
+        win: PixelWindow,
+        nrm: F64,
+    ) -> None:
+        """Contour fin (en place) : pixels de l'objet `oid` voisins (4-connexité) d'un autre
+        identifiant (silhouette) ou d'une autre face (normales à plus de ~37°)."""
+        sub = np.ix_(win.rows, win.cols)
+        own = ids[sub] == oid
+        if not own.any():
+            return
+        pad = np.pad(own, 1, constant_values=False)
+        npad = np.pad(nrm, ((1, 1), (1, 1), (0, 0)))
+        edge = np.zeros_like(own)
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nb = pad[1 + dr : 1 + dr + own.shape[0], 1 + dc : 1 + dc + own.shape[1]]
+            nn = npad[1 + dr : 1 + dr + own.shape[0], 1 + dc : 1 + dc + own.shape[1]]
+            edge |= ~nb | ((nrm * nn).sum(axis=-1) < 0.8)
+        edge &= own
+        c_sub = color[sub].astype(np.float64)
+        c_sub[edge] *= self.style.object_outline
+        color[sub] = np.clip(c_sub, 0, 255).astype(np.uint8)
 
     # ------------------------------------------------------------------ couleur
     def _terrain_color(
@@ -508,6 +594,9 @@ class RayMarchRenderer:
         az_rad = np.radians(spec.azimuths())
         has_ortho = scene.ortho is not None and scene.ortho.data.ndim == 3
         sample = _sample_rgb_bilinear if st.ortho_bilinear else _sample_rgb
+        mid = scene.mid_ortho
+        if mid is not None and (mid.data.ndim != 3 or mid.data.shape[2] < 3):
+            mid = None
 
         def hit_xy(
             mask: NDArray[np.bool_],
@@ -534,6 +623,21 @@ class RayMarchRenderer:
                 )
                 rgb = base * (0.45 + 0.55 * shade)[:, None]
             else:
+                if mid is not None:
+                    # raccord vers l'ortho de l'anneau près du bord de la zone
+                    assert scene.ortho is not None
+                    zb = scene.ortho.bbox
+                    band = max(min(st.mid_ortho_blend_m, 0.25 * min(zb.width, zb.height)), 1e-3)
+                    e = np.minimum(
+                        np.minimum(x - zb.xmin, zb.xmax - x), np.minimum(y - zb.ymin, zb.ymax - y)
+                    )
+                    near_edge = e < band
+                    if near_edge.any():
+                        m_rgb, m_w = _mid_ortho_sample(
+                            mid, x[near_edge], y[near_edge], st.mid_ortho_fade_m, sample
+                        )
+                        b = (np.clip(1.0 - e[near_edge] / band, 0.0, 1.0) * m_w)[:, None]
+                        rgb[near_edge] = (1 - b) * rgb[near_edge] + b * m_rgb
                 rgb = rgb * (st.ortho_light[0] + st.ortho_light[1] * shade)[:, None]
             out[rr, cc] = rgb
         far = ids == SurfaceClass.FAR_HORIZON
@@ -575,6 +679,14 @@ class RayMarchRenderer:
                 tint = (1 - w) * near_tint + w * tint
                 near_light = st.ortho_light[0] + st.ortho_light[1] * shade
                 light = (1 - w[:, 0]) * near_light + w[:, 0] * light
+            if mid is not None:
+                # ortho basse résolution de l'anneau (ADR 0012), fondue au bord de son emprise
+                m_rgb, m_w = _mid_ortho_sample(mid, x, y, st.mid_ortho_fade_m, sample)
+                if m_w.any():
+                    a = m_w[:, None]
+                    tint = (1 - a) * tint + a * m_rgb
+                    o_light = st.ortho_light[0] + st.ortho_light[1] * shade
+                    light = (1 - m_w) * light + m_w * o_light
             out[rr, cc] = tint * light[:, None]
         # Perspective aérienne : brume croissante, plafonnée pour garder le relief lointain
         d = np.where(np.isfinite(depth), depth, 0.0).astype(np.float64)
@@ -625,6 +737,31 @@ def _sample_rgb_inside(
     fn = sample or _sample_rgb
     rgb[inside] = np.asarray(fn(ortho, x[inside], y[inside]), dtype=np.float64)
     return rgb
+
+
+def _mid_ortho_sample(
+    ortho: Raster,
+    x: F64,
+    y: F64,
+    fade_m: float,
+    sample: Callable[[Raster, F64, F64], F64 | None],
+) -> tuple[F64, F64]:
+    """(couleur (N, 3), poids (N,)) de l'ortho d'anneau : poids 1 à l'intérieur, fondu
+    linéaire sur `fade_m` vers le bord de l'emprise, 0 dehors ou sur NaN."""
+    bb = ortho.bbox
+    e = np.minimum(np.minimum(x - bb.xmin, bb.xmax - x), np.minimum(y - bb.ymin, bb.ymax - y))
+    w = np.clip(e / max(fade_m, 1e-3), 0.0, 1.0)
+    rgb = np.zeros((x.size, 3))
+    ok = w > 0
+    if ok.any():
+        vals = np.asarray(sample(ortho, x[ok], y[ok]), dtype=np.float64)
+        bad = ~np.isfinite(vals).all(axis=1)
+        vals[bad] = 0.0
+        rgb[ok] = vals
+        w_ok = w[ok]
+        w_ok[bad] = 0.0
+        w[ok] = w_ok
+    return rgb, w
 
 
 def _sample_rgb(ortho: Raster, x: F64, y: F64) -> F64 | None:
