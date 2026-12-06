@@ -532,7 +532,8 @@ def object_panel() -> None:
     st.caption(
         "Cliquez sur la carte, dans le rectangle, pour poser l'objet : l'aperçu transparent "
         "montre l'emprise, centrée sur le point cliqué. Pied posé au point le plus bas du sol nu "
-        "(MNT) sous l'emprise. Zoomez et activez « Grille Lambert-93 » pour placer finement."
+        "(MNT) sous l'emprise. Agrandissez la carte et activez « Grille Lambert-93 » pour placer "
+        "finement."
     )
     kinds = [*CATALOG, MESH_KEY]
     st.selectbox(
