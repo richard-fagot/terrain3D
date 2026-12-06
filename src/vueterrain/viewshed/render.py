@@ -145,10 +145,15 @@ def place_viewpoint(scene: TerrainScene, viewpoint: Viewpoint) -> Viewpoint:
 
 
 def place_object(scene: TerrainScene, obj: SceneObject) -> SceneObject:
-    """Renseigne `base_z` depuis le MNT si besoin."""
+    """Renseigne `base_z` depuis le MNT si besoin : minimum du MNT sur l'emprise (ADR 0008).
+
+    Même règle que les exports (`objects.place_on_terrain`) : l'objet ne flotte jamais.
+    """
     if obj.base_z is not None:
         return obj
-    return replace(obj, base_z=scene.ground_z(obj.x, obj.y))
+    from vueterrain.objects.mesh import ground_base_z  # import local : trimesh non requis ici
+
+    return replace(obj, base_z=ground_base_z(obj, scene.dtm, "min"))
 
 
 def hex_to_rgb(color: str) -> F64:

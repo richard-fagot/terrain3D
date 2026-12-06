@@ -28,6 +28,7 @@ from vueterrain.analysis import (
     ATTRIBUTION_PANORAMAX,
     AnalysisResult,
 )
+from vueterrain.app.maptools import GhostSpec, add_placement_tools
 from vueterrain.domain import Bbox, SceneObject, Session
 
 FOOTER_ATTRIBUTIONS = (
@@ -84,7 +85,7 @@ def load_basemaps(sources: Sources | None = None) -> dict[str, Basemap]:
     return out
 
 
-MAP_MAX_ZOOM = 21  # au-delà du zoom natif (19) : tuiles agrandies, pour placer finement
+MAP_MAX_ZOOM = 22  # au-delà du zoom natif (19) : tuiles agrandies (≈ 3 cm/pixel), placement fin
 
 
 def build_base_map(
@@ -120,6 +121,7 @@ def build_base_map(
             overlay=False,
             show=i == 0,
         ).add_to(m)
+    add_placement_tools(m)
     if len(ordered) > 1:
         folium.LayerControl(position="topright", collapsed=False).add_to(m)
     if draw:
@@ -157,21 +159,31 @@ def build_overlays(
     show_heatmap: bool = True,
     heatmap_opacity: float = 0.6,
     heatmap_overlay: pl.HeatmapOverlay | None = None,
+    zone_tooltip: bool = True,
+    ghost: SceneObject | None = None,
 ) -> folium.FeatureGroup:
-    """Calques dynamiques : zone, points de vue + cônes, objets, heatmap + top 5."""
+    """Calques dynamiques : zone, points de vue + cônes, objets, heatmap + top 5.
+
+    `zone_tooltip=False` (modes de pose) : la zone n'affiche pas de bulle au survol et laisse
+    passer les clics. `ghost` : objet dont l'aperçu transparent suit la souris (clic = pose).
+    """
     fg = folium.FeatureGroup(name="VueTerrain", overlay=True)
+    GhostSpec(ghost).add_to(fg)
     bbox = session.bbox
     if bbox is not None:
         s, w, n, e = pl.bbox_to_wgs84(bbox)
         color = "#2e8b57" if bbox_ok else "#d62728"
+        tip = f"Zone {bbox.width:.0f} × {bbox.height:.0f} m" + (
+            "" if bbox_ok else " (au-delà de la limite)"
+        )
         folium.Rectangle(
             [[s, w], [n, e]],
             color=color,
             weight=2,
             fill=True,
             fill_opacity=0.05,
-            tooltip=f"Zone {bbox.width:.0f} × {bbox.height:.0f} m"
-            + ("" if bbox_ok else " (au-delà de la limite)"),
+            tooltip=tip if zone_tooltip else None,
+            interactive=zone_tooltip,
         ).add_to(fg)
     radius = cone_radius_m(bbox)
     for v in session.viewpoints:

@@ -102,3 +102,9 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
 - Fond satellite pour placer : sélecteur de fond sur la carte (Plan IGN / Satellite — photo
   aérienne IGN, même couche WMTS que l'ancien « Orthophoto IGN » / OpenStreetMap), choix conservé
   aux reruns Streamlit ; zoom jusqu'à 21 (tuiles agrandies au-delà du natif 19).
+- Placement précis : zoom 22 (≈ 3 cm/pixel) ; calque « Grille Lambert-93 » à pas adaptatif
+  (0,5 m à 5 km) et encart des coordonnées L93 sous la souris (projection Lambert-93 en JS,
+  vérifiée contre pyproj) ; en mode Objet, aperçu transparent de l'emprise qui suit la souris et
+  plus de bulle « Zone A × B » en modes de pose (`app/maptools.py`).
+- Altitude des objets harmonisée : minimum du MNT sur l'emprise partout (vues, score, carte de
+  chaleur, exports) — addendum ADR 0008.

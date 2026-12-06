@@ -161,6 +161,7 @@ class ProjectionHeatmapComputer:
         out_box = np.zeros(n, bool)
         steep = np.zeros(n, bool)
         above = np.zeros(n, bool)
+        foot_min = np.full(n, np.nan)  # pied = minimum du MNT sur l'emprise (ADR 0008)
         per = max(1, self.chunk_pixels // max(probes.shape[0], 1))
         for i0 in range(0, n, per):
             sl = slice(i0, min(i0 + per, n))
@@ -168,6 +169,8 @@ class ProjectionHeatmapComputer:
             py = cy[sl, None] + probes[None, :, 1]
             zf = dtm_s.bilinear(px, py)
             out_box[sl] = np.isnan(zf).any(axis=1)
+            with np.errstate(invalid="ignore"):
+                foot_min[sl] = np.where(out_box[sl], np.nan, np.min(zf, axis=1))
             coef = np.nan_to_num(zf, nan=0.0) @ fit.T  # (n, 3) : a, dz/dx, dz/dy
             steep[sl] = 100.0 * np.hypot(coef[:, 1], coef[:, 2]) > max_slope_pct
             chm = np.nan_to_num(chm_s.nearest(px, py), nan=0.0)
@@ -182,7 +185,7 @@ class ProjectionHeatmapComputer:
         exclude("sursol", above)
 
         valid = np.nonzero(~excluded)[0]
-        base_z = center_z[valid]
+        base_z = np.fmin(foot_min[valid], center_z[valid])
         wsum = float(sum(v.weight for v in vps))
         if wsum <= 0:
             raise ValueError("La somme des poids des points de vue doit être > 0")

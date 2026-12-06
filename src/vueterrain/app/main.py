@@ -25,6 +25,7 @@ from vueterrain.domain import (
     EYE_HEIGHT_SEATED,
     EYE_HEIGHT_STANDING,
     Bbox,
+    SceneObject,
     Session,
 )
 from vueterrain.objects import CATALOG, import_mesh_object, make_object, place_on_terrain
@@ -291,6 +292,36 @@ def add_viewpoint(x: float, y: float) -> None:
     invalidate_results()
 
 
+def catalog_object(kind: str, x: float, y: float, oid: str) -> SceneObject:
+    """Objet du catalogue avec les réglages courants du panneau Objet."""
+    tpl = CATALOG[kind]
+    h = float(ss.get(f"obj_h_{kind}", tpl.height))
+    over: dict[str, Any] = {
+        "rotation_deg": float(ss.get("obj_rot", 0.0)),
+        "color": str(ss.get(f"obj_color_{kind}", tpl.color)),
+        "height": h,
+    }
+    if tpl.radius:
+        over["radius"] = float(ss.get(f"obj_r_{kind}", tpl.radius))
+    else:
+        over["width"] = float(ss.get(f"obj_w_{kind}", tpl.width))
+        over["depth"] = float(ss.get(f"obj_d_{kind}", tpl.depth))
+    return make_object(kind, x, y, id=oid, **over)
+
+
+def ghost_object() -> SceneObject | None:
+    """Aperçu de l'objet à poser (mode Objet, objet du catalogue) ; None sinon."""
+    if ss.get("mode") != MODE_OBJ:
+        return None
+    kind = str(ss.get("obj_kind", next(iter(CATALOG))))
+    if kind not in CATALOG:
+        return None
+    try:
+        return catalog_object(kind, 0.0, 0.0, "apercu")
+    except ValueError:
+        return None
+
+
 def add_object(x: float, y: float) -> None:
     err = _inside_zone(x, y)
     if err:
@@ -318,15 +349,7 @@ def add_object(x: float, y: float) -> None:
             )
             obj = replace(obj, color=color)
         else:
-            tpl = CATALOG[kind]
-            h = float(ss.get(f"obj_h_{kind}", tpl.height))
-            over: dict[str, Any] = {"rotation_deg": rot, "color": color, "height": h}
-            if tpl.radius:
-                over["radius"] = float(ss.get(f"obj_r_{kind}", tpl.radius))
-            else:
-                over["width"] = float(ss.get(f"obj_w_{kind}", tpl.width))
-                over["depth"] = float(ss.get(f"obj_d_{kind}", tpl.depth))
-            obj = make_object(kind, x, y, id=oid, **over)
+            obj = catalog_object(kind, x, y, oid)
     except (ValueError, OSError) as e:
         flash("error", f"Objet invalide : {e}")
         return
@@ -507,7 +530,9 @@ def viewpoint_panel() -> None:
 
 def object_panel() -> None:
     st.caption(
-        "Cliquez sur la carte, dans le rectangle, pour poser l'objet (altitude auto sur MNT)."
+        "Cliquez sur la carte, dans le rectangle, pour poser l'objet : l'aperçu transparent "
+        "montre l'emprise, centrée sur le point cliqué. Pied posé au point le plus bas du sol nu "
+        "(MNT) sous l'emprise. Zoomez et activez « Grille Lambert-93 » pour placer finement."
     )
     kinds = [*CATALOG, MESH_KEY]
     st.selectbox(
@@ -930,6 +955,8 @@ def main() -> None:
             show_heatmap=bool(ss.get("show_heatmap", True)),
             heatmap_opacity=float(ss.get("hm_opacity", 0.6)),
             heatmap_overlay=heatmap_overlay(),
+            zone_tooltip=ss.get("mode") not in (MODE_VP, MODE_OBJ),
+            ghost=ghost_object(),
         )
         out = st_folium(
             fmap,

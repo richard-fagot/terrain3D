@@ -108,8 +108,13 @@ manuelle de la zone » (`xmin,ymin,xmax,ymax`, en EPSG:2154 ou EPSG:4326 longitu
 prendre la zone test (Haute-Garonne) avec le bouton prévu. Le fond de carte (Plan IGN,
 Satellite — photo aérienne IGN — ou OpenStreetMap) se change directement sur la carte, avec le
 sélecteur en haut à droite, ou dans la barre latérale (fond affiché au départ). La vue satellite
-aide à placer points de vue et objets ; le zoom va jusqu'au niveau 21 (tuiles agrandies au-delà
-du 19) ; « Centrer la carte » accepte
+aide à placer points de vue et objets ; le zoom va jusqu'au niveau 22 (≈ 3 cm par pixel, tuiles
+agrandies au-delà du 19). Le calque « Grille Lambert-93 » (même sélecteur) trace une grille dont
+le pas suit le zoom (0,5 m au zoom maximal) et un encart donne les coordonnées Lambert-93 sous la
+souris. En mode Objet, un aperçu transparent de l'objet (dimensions et rotation courantes) suit
+la souris : son centre est le point qui sera cliqué. L'objet est posé au point le plus bas du sol
+nu (MNT) sous son emprise, règle commune aux vues, au score, à la carte de chaleur et aux
+exports (ADR 0008) ; « Centrer la carte » accepte
 `latitude, longitude`.
 
 Une génération déjà faite n'est pas recalculée tant que la session n'a pas changé. Si elle a

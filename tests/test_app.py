@@ -491,3 +491,53 @@ def test_no_deprecated_use_container_width_in_st_calls() -> None:
     starts = [m.start() for m in re.finditer(r"st\.(?:image|dataframe|table)\(", src)]
     calls = [src[i : src.index(")\n", i)] for i in starts]  # jusqu'à la fin de l'appel
     assert calls and not any("use_container_width" in c for c in calls)
+
+
+def test_placement_tools_grid_and_ghost() -> None:
+    from vueterrain.app import mapview
+    from vueterrain.app.maptools import GRID_LAYER_NAME, ghost_spec
+    from vueterrain.objects import make_object
+
+    bms = mapview.load_basemaps()
+    html = mapview.build_base_map(bms, (43.22, 1.16), 16).get_root().render()
+    assert GRID_LAYER_NAME in html and "vtL93" in html and "maxZoom" in html
+    assert '"max_zoom": 22' in html or '"maxZoom": 22' in html
+    obj = make_object("abri_jardin", 550000.0, 6237000.0, rotation_deg=90.0)
+    spec = ghost_spec(obj)
+    assert spec is not None and spec["color"] == obj.color
+    xs = sorted({round(p[0], 3) for p in spec["pts"]})
+    ys = sorted({round(p[1], 3) for p in spec["pts"]})
+    # abri 3 × 2 m tourné de 90° : emprise 2 m en x, 3 m en y, centrée sur le clic
+    assert xs == [-obj.depth / 2, obj.depth / 2] and ys == [-obj.width / 2, obj.width / 2]
+    assert ghost_spec(None) is None
+    fg = mapview.build_overlays(Session(), ghost=obj, zone_tooltip=False)
+    m = mapview.build_base_map(bms, (43.22, 1.16), 16)
+    fg.add_to(m)
+    assert "window.vtGhost" in m.get_root().render()
+
+
+def test_lambert93_js_matches_pyproj(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from pyproj import Transformer
+
+    from vueterrain.app.maptools import LAMBERT93_JS
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node absent")
+    pts = [(43.223504, 1.156199), (50.63, 3.06), (42.5, -1.5), (48.85, 2.35)]
+    js = tmp_path / "l93.js"
+    js.write_text(
+        LAMBERT93_JS
+        + f"var P = {json.dumps(pts)};"
+        + "console.log(JSON.stringify(P.map(function (p) { var q = vtL93.fwd(p[0], p[1]);"
+        + " return [q, vtL93.inv(q[0], q[1])]; })));"
+    )
+    out = json.loads(subprocess.run([node, str(js)], capture_output=True, text=True).stdout)
+    tr = Transformer.from_crs(4326, 2154, always_xy=True)
+    for (lat, lon), ((x, y), (lat2, lon2)) in zip(pts, out, strict=True):
+        ex, ey = tr.transform(lon, lat)
+        assert abs(x - ex) < 1e-3 and abs(y - ey) < 1e-3
+        assert abs(lat2 - lat) < 1e-9 and abs(lon2 - lon) < 1e-9

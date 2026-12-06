@@ -26,7 +26,11 @@ Statut : accepté (phase 3, passe de finition). Complète l'ADR 0007 (maillage a
    MNS ; sous un arbre ou un toit la caméra est dans la surface. `metadata.json` donne
    `dsm_minus_dtm_m` par point de vue et `import_blender.py` affiche un avertissement si > hauteur d'œil.
 5. Pose des objets : `base_z` = min du MNT sur une grille régulière (pas ≤ res/2) de l'emprise
-   orientée (cylindre = disque + centre).
+   orientée (cylindre = disque + centre). Le point cliqué / saisi est le centre de l'emprise.
+   *Addendum (post-livraison)* : règle désormais commune à toute la chaîne. L'analyse
+   (`viewshed.render.place_object`) et la carte de chaleur (minimum du MNT sur l'emprise de
+   chaque candidat) utilisaient l'altitude au centre ; écart ≤ pente × demi-diagonale
+   (≈ 0,27 m pour un abri 3 × 2 m à 15 %), désormais nul entre vues, score et exports.
 6. Attributions aussi dans `terrain.jpg` (commentaire JPEG + EXIF ImageDescription/Copyright) et
    `terrain.ply` (lignes `comment`, ASCII). `ortho.tif` reçoit une bande alpha si des pixels sont
    vides (triplets exactement noirs ou blancs).
