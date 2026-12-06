@@ -76,6 +76,20 @@ def test_basemaps_come_from_sources_json() -> None:
     assert "IGN" in bms["plan_ign"].attribution and "OpenStreetMap" in bms["osm"].attribution
 
 
+def test_base_map_offers_all_basemaps_with_switcher() -> None:
+    from vueterrain.app import mapview
+
+    bms = mapview.load_basemaps()
+    html = mapview.build_base_map(bms, (43.22, 1.16), 16, selected="ortho_ign").get_root().render()
+    assert "ORTHOIMAGERY.ORTHOPHOTOS" in html and "PLANIGNV2" in html
+    assert "L.control.layers" in html
+    assert "Satellite" in html
+    # le fond choisi est le seul ajouté à la carte au départ
+    assert html.index("ORTHOIMAGERY.ORTHOPHOTOS") < html.index("PLANIGNV2")
+    single = mapview.build_base_map(bms["plan_ign"], (43.22, 1.16), 16).get_root().render()
+    assert "L.control.layers" not in single and "ORTHOIMAGERY" not in single
+
+
 def test_drawn_bbox_conversion() -> None:
     from vueterrain.app import mapview
 

@@ -71,7 +71,7 @@ def load_basemaps(sources: Sources | None = None) -> dict[str, Basemap]:
         ),
         ORTHO_KEY: Basemap(
             ORTHO_KEY,
-            "Orthophoto IGN",
+            "Satellite (photo aérienne IGN)",
             _wmts_url(orth["url"], orth["layer"], orth["styles"][0], orth["formats"][0], ortho_tms),
             ATTRIBUTION_IGN,
         ),
@@ -84,18 +84,44 @@ def load_basemaps(sources: Sources | None = None) -> dict[str, Basemap]:
     return out
 
 
+MAP_MAX_ZOOM = 21  # au-delà du zoom natif (19) : tuiles agrandies, pour placer finement
+
+
 def build_base_map(
-    basemap: Basemap, center: tuple[float, float], zoom: int, *, draw: bool = True
+    basemap: Basemap | dict[str, Basemap],
+    center: tuple[float, float],
+    zoom: int,
+    *,
+    selected: str | None = None,
+    draw: bool = True,
 ) -> folium.Map:
-    """Carte Leaflet avec un seul fond (attribution visible) et l'outil rectangle."""
-    m = folium.Map(location=list(center), zoom_start=zoom, tiles=None, control_scale=True)
-    folium.TileLayer(
-        tiles=basemap.url,
-        attr=basemap.attribution,
-        name=basemap.label,
-        max_zoom=basemap.max_zoom,
-        overlay=False,
-    ).add_to(m)
+    """Carte Leaflet avec ses fonds (attribution visible) et l'outil rectangle.
+
+    `basemap` : un fond unique, ou tous les fonds ; dans ce cas un sélecteur de fond est placé sur
+    la carte et `selected` (clé) est affiché au départ.
+    """
+    bms = basemap if isinstance(basemap, dict) else {basemap.key: basemap}
+    first = selected if selected in bms else next(iter(bms))
+    ordered = [bms[first]] + [b for k, b in bms.items() if k != first]
+    m = folium.Map(
+        location=list(center),
+        zoom_start=zoom,
+        tiles=None,
+        control_scale=True,
+        max_zoom=MAP_MAX_ZOOM,
+    )
+    for i, bm in enumerate(ordered):
+        folium.TileLayer(
+            tiles=bm.url,
+            attr=bm.attribution,
+            name=bm.label,
+            max_native_zoom=bm.max_zoom,
+            max_zoom=MAP_MAX_ZOOM,
+            overlay=False,
+            show=i == 0,
+        ).add_to(m)
+    if len(ordered) > 1:
+        folium.LayerControl(position="topright", collapsed=False).add_to(m)
     if draw:
         Draw(
             export=False,

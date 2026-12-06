@@ -387,6 +387,8 @@ def sidebar() -> None:
             list(bms),
             key="basemap",
             format_func=lambda k: bms[k].label,
+            help="Fond affiché au départ ; il se change aussi sur la carte (sélecteur en haut à "
+            "droite). La vue satellite aide à placer points de vue et objets.",
         )
         st.text_input("Dossier de sortie", key="out_dir")
         view_panel()
@@ -920,7 +922,7 @@ def main() -> None:
     bms = basemaps()
     lat, lon, zoom = ss.map_init
     with left:
-        fmap = mapview.build_base_map(bms[ss.basemap], (lat, lon), zoom)
+        fmap = mapview.build_base_map(bms, (lat, lon), zoom, selected=ss.basemap)
         fg = mapview.build_overlays(
             s,
             bbox_ok=not bbox_message(s.bbox),

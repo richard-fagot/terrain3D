@@ -99,3 +99,6 @@ Après chaque phase : test-runner → reviewer → corrections → mise à jour 
   diviseur de 360°) ; provenance de `metadata.json` mise à jour par `analyze` (scène réacquise,
   celle de la génération dans `provenance_generation`) ; libellés d'objets bornés dans l'image ;
   doublon « œil/oeil » du titre ; ADR 0011 : remplissage du sol nu et grain `ground_detail`.
+- Fond satellite pour placer : sélecteur de fond sur la carte (Plan IGN / Satellite — photo
+  aérienne IGN, même couche WMTS que l'ancien « Orthophoto IGN » / OpenStreetMap), choix conservé
+  aux reruns Streamlit ; zoom jusqu'à 21 (tuiles agrandies au-delà du natif 19).

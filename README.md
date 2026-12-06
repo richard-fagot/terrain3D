@@ -105,8 +105,11 @@ carte à gauche, des panneaux à droite et des réglages dans la barre latérale
 Si le rectangle dépasse le **côté max** (500 m par défaut, réglage « Côté max de la zone »), un
 message l'indique et le bouton « Générer le terrain » reste désactivé. La zone peut aussi être saisie dans « Saisie
 manuelle de la zone » (`xmin,ymin,xmax,ymax`, en EPSG:2154 ou EPSG:4326 longitude, latitude), ou
-prendre la zone test (Haute-Garonne) avec le bouton prévu. Le fond de carte se choisit dans la
-barre latérale (Plan IGN, Orthophoto IGN ou OpenStreetMap) ; « Centrer la carte » accepte
+prendre la zone test (Haute-Garonne) avec le bouton prévu. Le fond de carte (Plan IGN,
+Satellite — photo aérienne IGN — ou OpenStreetMap) se change directement sur la carte, avec le
+sélecteur en haut à droite, ou dans la barre latérale (fond affiché au départ). La vue satellite
+aide à placer points de vue et objets ; le zoom va jusqu'au niveau 21 (tuiles agrandies au-delà
+du 19) ; « Centrer la carte » accepte
 `latitude, longitude`.
 
 Une génération déjà faite n'est pas recalculée tant que la session n'a pas changé. Si elle a
